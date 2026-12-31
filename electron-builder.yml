@@ -1,0 +1,38 @@
+appId: com.adboardinsights.app
+productName: AdBoard Insights
+directories:
+  buildResources: build
+  output: release
+files:
+  - out/**
+  - package.json
+asarUnpack:
+  - "**/ffmpeg-static/**"
+  - "**/onnxruntime-node/**"
+  - "**/pdfjs-dist/**"
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: AdBoard Insights needs microphone access to record live advisory boards and meetings locally.
+    NSAudioCaptureUsageDescription: AdBoard Insights needs system audio access to capture remote participants during virtual and hybrid advisory boards.
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true

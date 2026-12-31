@@ -1,0 +1,48 @@
+{
+  "name": "adboard-insights",
+  "version": "1.0.0",
+  "description": "Local-first BYOK desktop platform for pharma & life sciences agencies and teams covering advisory boards and conferences — live transcription, on-device KOL voiceprints, real-time copilot, and client-branded deliverables.",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "package:win": "electron-vite build && electron-builder --win",
+    "package:mac": "electron-vite build && electron-builder --mac"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@google/genai": "^3.12.0",
+    "@tanstack/react-virtual": "^3.15.4",
+    "ffmpeg-static": "^5.3.0",
+    "jszip": "^3.10.2",
+    "lucide-react": "^1.96.0",
+    "onnxruntime-node": "^1.31.1",
+    "openai": "^7.82.1",
+    "pdfjs-dist": "^6.5.438",
+    "pptxgenjs": "^4.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "ws": "^8.23.4",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.2"
+  }
+}

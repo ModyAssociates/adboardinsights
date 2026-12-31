@@ -1,0 +1,14 @@
+node_modules/
+out/
+dist/
+release/
+.env*
+*.log
+*.pem
+adboard-license-*.pem
+*.sqlite
+*.sqlite-*
+network-audit.jsonl
+license.json
+.DS_Store
+Thumbs.db

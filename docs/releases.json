@@ -1,0 +1,26 @@
+{
+  "latestVersion": "1.0.0",
+  "updatesPageUrl": "https://modyassociates.github.io/adboardinsights/updates.html",
+  "releases": [
+    {
+      "version": "1.0.0",
+      "releasedAt": "2026-12-31",
+      "title": "AdBoard Insights 1.0 — Local-First BYOK Launch Release",
+      "summary": "Full production release for pharma and life sciences agencies covering advisory boards, conferences, and KOL panels—with zero vendor cloud and zero ongoing server costs.",
+      "whyUpgrade": [
+        "Signed & notarized Windows and macOS installers ready for non-technical moderators and corporate IT endpoints.",
+        "Switch between each pharma client's Brand Kit in 1 click when building client-ready .pptx and .docx deliverables.",
+        "Pre-AI Privacy Shield scrubs PII and optional KOL identities before cloud LLM calls and exports IT audit evidence."
+      ],
+      "highlights": [
+        "8-hour crash-safe local audio recording (Mic, Computer Audio, Computer + Mic) + .mp3/.wav/.m4a/.mp4 uploads",
+        "Real-time Deepgram medical transcription + OpenAI, Anthropic, Gemini, Azure OpenAI & offline Ollama / LM Studio",
+        "Therapeutic-area scientific glossary & acronym disambiguation with Deepgram keyterm boosting",
+        "On-device CPU ONNX speaker voiceprints for automatic KOL recognition across sessions",
+        "Live Copilot Sidebar with Per-KOL Memory Ledger, talk-time balance alerts, and slide alignment",
+        "Verified verbatim-quote Executive Summaries, editable .docx reports, and 16:9 branded .pptx decks"
+      ],
+      "downloadUrl": "https://github.com/ModyAssociates/adboardinsights/releases/latest"
+    }
+  ]
+}
