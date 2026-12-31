@@ -43,7 +43,7 @@ Every feature works with **zero watermarks** and **zero artificial feature gates
 | **Signed Updates** | Pull & rebuild source updates manually | **12 months of signed updates** + **Perpetual License** (your owned version works forever even if you don't renew) |
 | **Cost** | Free | One-time purchase + optional Annual Updates Pass |
 
-See [COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md) and open **[Updates Showcase](https://modyassociates.github.io/adboardinsights/updates.html)** (or contact [`info@kepler26.com`](mailto:info@kepler26.com)) to see what each release includes and why agencies renew annual updates.
+See [COMMERCIAL-LICENSE.md](./COMMERCIAL-LICENSE.md), inspect the full **[Product Overview on Kepler26](https://kepler26.com/solutions#adboard-insights)**, and visit the **[Updates Showcase](https://modyassociates.github.io/adboardinsights/updates.html)** (or contact [`info@kepler26.com`](mailto:info@kepler26.com)) to see what each release includes and why agencies renew annual updates.
 
 ---
 
