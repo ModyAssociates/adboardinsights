@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FileSpreadsheet, Plus, Trash2, Users, X } from 'lucide-react';
 import type { Meeting, ParticipantRole } from '../../../shared/types';
 import { renderAndSavePdfSlideThumbnails } from '../utils/pdf-thumbnails';
@@ -44,6 +44,16 @@ export function NewMeetingModal({ onClose, onCreated }: NewMeetingModalProps) {
   const [saving, setSaving] = useState(false);
   const [statusLabel, setStatusLabel] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [saving, onClose]);
 
   const handleAddParticipant = () => {
     if (!pName.trim()) return;
@@ -204,7 +214,7 @@ export function NewMeetingModal({ onClose, onCreated }: NewMeetingModalProps) {
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Medical Vocabulary &amp; Keyterms (boosts live STT accuracy)
+              Medical Vocabulary &amp; Keyterms (improves live medical transcription accuracy)
             </label>
             <textarea
               rows={2}

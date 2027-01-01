@@ -8,6 +8,7 @@ import { computeTalkTimeMetrics } from '../src/main/agent/talk-time';
 import { BootstrapStore } from '../src/main/config/bootstrap-store';
 import { SecretStore, type SafeStorageLike } from '../src/main/config/secret-store';
 import { buildBrandedPptxDeck } from '../src/main/deliverables/pptx-builder';
+import { extractBrandKitFromPptx } from '../src/main/deliverables/pptx-theme-extractor';
 import {
   exportExecutiveSummaryDocx,
   exportExecutiveSummaryMarkdown
@@ -571,5 +572,76 @@ describe('Phase 5 Deliverables Studio, Brand Kits & Ed25519 Licensing', () => {
     // Clear resets back to evaluation mode
     expect(mgr.clear().status).toBe('evaluation');
     expect(fs.existsSync(licensePath)).toBe(false);
+  });
+
+  it('extracts colors, font family, and luminance fallbacks from a PPTX Office theme XML', async () => {
+    const customZip = new JSZip();
+    customZip.file(
+      'ppt/theme/theme1.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+      <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Sponsor Theme">
+        <a:themeElements>
+          <a:clrScheme name="SponsorPalette">
+            <a:dk1><a:srgbClr val="0B1220"/></a:dk1>
+            <a:lt1><a:srgbClr val="FAFBFD"/></a:lt1>
+            <a:dk2><a:srgbClr val="123456"/></a:dk2>
+            <a:lt2><a:srgbClr val="EEF2F6"/></a:lt2>
+            <a:accent1><a:srgbClr val="0E7490"/></a:accent1>
+            <a:accent2><a:srgbClr val="F59E0B"/></a:accent2>
+            <a:accent3><a:srgbClr val="64748B"/></a:accent3>
+          </a:clrScheme>
+          <a:fontScheme name="SponsorFonts">
+            <a:majorFont><a:latin typeface="Georgia"/></a:majorFont>
+            <a:minorFont><a:latin typeface="Calibri"/></a:minorFont>
+          </a:fontScheme>
+        </a:themeElements>
+      </a:theme>`
+    );
+
+    const customPptxPath = path.join(tempDir, 'Novartis_GLP1_PreRead.pptx');
+    fs.writeFileSync(customPptxPath, await customZip.generateAsync({ type: 'nodebuffer' }));
+
+    const extracted = await extractBrandKitFromPptx(customPptxPath, {
+      clientName: 'Novartis'
+    });
+    expect(extracted.name).toBe('Novartis GLP1 PreRead Theme');
+    expect(extracted.clientName).toBe('Novartis');
+    expect(extracted.primaryColor).toBe('#123456');
+    expect(extracted.backgroundColor).toBe('#FAFBFD');
+    expect(extracted.textColor).toBe('#0B1220');
+    expect(extracted.accentColor).toBe('#0E7490');
+    expect(extracted.secondaryColor).toBe('#F59E0B');
+    expect(extracted.fontFace).toBe('Georgia');
+
+    // Overly bright dk2/dk1/accent1/dark lt1 should fall back to safe contrast defaults
+    const brightZip = new JSZip();
+    brightZip.file(
+      'ppt/theme/theme1.xml',
+      `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+        <a:themeElements>
+          <a:clrScheme name="BrightPalette">
+            <a:dk1><a:srgbClr val="F1F5F9"/></a:dk1>
+            <a:lt1><a:srgbClr val="1E293B"/></a:lt1>
+            <a:dk2><a:srgbClr val="F8FAFC"/></a:dk2>
+            <a:lt2><a:srgbClr val="334155"/></a:lt2>
+            <a:accent1><a:srgbClr val="E2E8F0"/></a:accent1>
+            <a:accent2><a:srgbClr val="0D9488"/></a:accent2>
+          </a:clrScheme>
+          <a:fontScheme name="BodyFallback">
+            <a:majorFont><a:latin typeface="+mj-lt"/></a:majorFont>
+            <a:minorFont><a:latin typeface="Segoe UI"/></a:minorFont>
+          </a:fontScheme>
+        </a:themeElements>
+      </a:theme>`
+    );
+
+    const brightPptxPath = path.join(tempDir, 'bright-theme.pptx');
+    fs.writeFileSync(brightPptxPath, await brightZip.generateAsync({ type: 'nodebuffer' }));
+
+    const fallbackKit = await extractBrandKitFromPptx(brightPptxPath);
+    expect(fallbackKit.primaryColor).toBe('#0F172A');
+    expect(fallbackKit.textColor).toBe('#0F172A');
+    expect(fallbackKit.backgroundColor).toBe('#FFFFFF');
+    expect(fallbackKit.fontFace).toBe('Segoe UI');
   });
 });

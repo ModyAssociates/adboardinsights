@@ -10,6 +10,7 @@ import {
   Loader2,
   Maximize2,
   Pin,
+  Trash2,
   Upload,
   X
 } from 'lucide-react';
@@ -38,6 +39,7 @@ interface SlideDeckPanelProps {
     document: MeetingDocument;
     llmUsed: boolean;
   } | null>;
+  onDeleteDocument: (docId: string) => Promise<void>;
   onRefreshMeeting: () => Promise<void>;
 }
 
@@ -51,6 +53,7 @@ export function SlideDeckPanel({
   onSetActiveSlide,
   onSetAutoFollow,
   onIngestFile,
+  onDeleteDocument,
   onRefreshMeeting
 }: SlideDeckPanelProps) {
   const [busy, setBusy] = useState(false);
@@ -185,16 +188,52 @@ export function SlideDeckPanel({
       </div>
 
       {sortedSlides.length === 0 ? (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
-          <div className="h-11 w-11 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-3">
-            <FileSpreadsheet className="h-5 w-5" />
+        <div className="flex-1 overflow-y-auto p-4 flex flex-col justify-between gap-4">
+          <div className="flex-1 flex flex-col items-center justify-center p-4 text-center">
+            <div className="h-11 w-11 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-3">
+              <FileSpreadsheet className="h-5 w-5" />
+            </div>
+            <div className="text-xs font-semibold text-slate-900">
+              No AdBoard Deck Loaded Yet
+            </div>
+            <p className="mt-1.5 text-[11px] text-slate-500 leading-relaxed">
+              Upload your PowerPoint (.pptx) or PDF slide deck before or during the session. The app extracts KOL names, clinical acronyms, charts, and automatically tracks which slide is being discussed live.
+            </p>
           </div>
-          <div className="text-xs font-semibold text-slate-900">
-            No AdBoard Deck Loaded Yet
-          </div>
-          <p className="mt-1.5 text-[11px] text-slate-500 leading-relaxed">
-            Upload your PowerPoint (.pptx) or PDF slide deck before or during the session. The app extracts KOL names, clinical acronyms, charts, and automatically tracks which slide is being discussed live.
-          </p>
+
+          {documents.length > 0 && (
+            <div className="border-t border-slate-200 pt-3 space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Uploaded Documents ({documents.length})
+              </div>
+              {documents.map((doc) => (
+                <div
+                  key={doc.id}
+                  className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => void window.adboardApi.revealFileInFolder(doc.storedPath)}
+                    className="min-w-0 text-left hover:underline text-slate-800 truncate mr-2 cursor-pointer"
+                    title="Show file in Explorer / Finder"
+                  >
+                    <span className="font-medium">{doc.fileName}</span>
+                    <span className="ml-1.5 text-[10px] text-slate-400">
+                      · {doc.kind === 'deck' ? `${doc.pageCount} slides` : `${doc.pageCount} pages`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteDocument(doc.id)}
+                    title="Remove document"
+                    className="text-slate-300 hover:text-rose-600 shrink-0 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       ) : (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
@@ -373,7 +412,7 @@ export function SlideDeckPanel({
                     key={s.id}
                     type="button"
                     onClick={() => void onSetActiveSlide(s.slideNumber)}
-                    className={`w-full text-left rounded-lg border px-2.5 py-2 transition-colors ${
+                    className={`w-full text-left rounded-lg border px-2.5 py-2 transition-colors cursor-pointer ${
                       isActive
                         ? 'border-indigo-400 bg-indigo-50/80 text-indigo-950'
                         : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
@@ -395,6 +434,44 @@ export function SlideDeckPanel({
               })}
             </div>
           </div>
+
+          {/* Uploaded Decks & Reference Docs */}
+          {documents.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-slate-200">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 px-1 flex items-center gap-1.5">
+                <FileText className="h-3 w-3" />
+                Uploaded Files ({documents.length})
+              </div>
+              <div className="space-y-1">
+                {documents.map((doc) => (
+                  <div
+                    key={doc.id}
+                    className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void window.adboardApi.revealFileInFolder(doc.storedPath)}
+                      className="min-w-0 text-left hover:underline text-slate-800 truncate mr-2 cursor-pointer"
+                      title="Show file in Explorer / Finder"
+                    >
+                      <span className="font-medium">{doc.fileName}</span>
+                      <span className="ml-1.5 text-[10px] text-slate-400">
+                        · {doc.kind === 'deck' ? `${doc.pageCount} slides` : `${doc.pageCount} pages`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteDocument(doc.id)}
+                      title="Remove document"
+                      className="text-slate-300 hover:text-rose-600 shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

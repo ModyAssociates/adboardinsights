@@ -11,9 +11,12 @@ import {
 } from '../src/main/providers/llm/llm-router';
 import {
   NetworkAuditLogger,
+  configureGlobalNetworkGuard,
   createGuardedFetch,
+  evaluateOutboundPolicy,
   isHostAllowed
 } from '../src/main/security/network-guard';
+import { DeepgramLiveSession } from '../src/main/providers/stt/deepgram-stt';
 import { createLlmPrivacyContext, scrubPii } from '../src/main/security/redaction';
 import { exportSecurityArchitectureBrief } from '../src/main/security/security-brief';
 import { WorkspaceManager } from '../src/main/storage/workspace-manager';
@@ -433,6 +436,7 @@ describe('Phase 6 Enterprise Security & Privacy Hardening', () => {
       expect(vpCleared.meetingVoiceprintsDeleted).toBe(1);
       expect(db.listVoiceLibraryEntries()).toHaveLength(0);
       expect(db.listParticipants(meeting.id)).toHaveLength(1);
+      expect(db.listParticipants(meeting.id)[0].voiceprintJson).toBeNull();
 
       secrets.setApiKey('openai', 'sk-secret-never-export');
       const brief = exportSecurityArchitectureBrief({
@@ -446,8 +450,98 @@ describe('Phase 6 Enterprise Security & Privacy Hardening', () => {
       const briefMd = fs.readFileSync(brief.filePath, 'utf8');
       expect(briefMd).toContain('AdBoard Insights — Security, Privacy & Data Governance Overview');
       expect(briefMd).not.toContain('sk-secret-never-export');
+
+      // Verify relocateWorkspace preserves network-audit.jsonl and agency-glossary.json
+      fs.writeFileSync(path.join(vaultDir, 'network-audit.jsonl'), '{"id":"a1","host":"127.0.0.1"}\n', 'utf8');
+      fs.writeFileSync(path.join(vaultDir, 'agency-glossary.json'), '{"terms":[]}', 'utf8');
+      const relocatedDir = path.join(tempDir, 'vault-relocated');
+      ws.relocateWorkspace(relocatedDir);
+      expect(fs.existsSync(path.join(relocatedDir, 'network-audit.jsonl'))).toBe(true);
+      expect(fs.existsSync(path.join(relocatedDir, 'agency-glossary.json'))).toBe(true);
     } finally {
       ws.close();
     }
+  });
+
+  it('blocks HTTP redirects to unapproved domains, blocks DeepgramLiveSession in air-gapped mode, and evaluates outbound policies accurately', async () => {
+    const userDataDir = path.join(tempDir, 'userdata');
+    const boot = new BootstrapStore(path.join(userDataDir, 'bootstrap.json'));
+    const auditLogger = new NetworkAuditLogger(path.join(tempDir, 'redirect-audit.jsonl'));
+    configureGlobalNetworkGuard({ bootstrapStore: boot, logger: auditLogger });
+
+    boot.updateConfig({
+      privacy: {
+        redactPiiBeforeLlm: true,
+        redactKolNamesBeforeLlm: false,
+        strictDomainAllowlist: true,
+        allowedDomains: ['approved.example.com'],
+        audioRetentionDays: 30
+      }
+    });
+
+    const guardedRedirectFetch = createGuardedFetch(
+      async (input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.startsWith('https://approved.example.com')) {
+          return new Response(null, {
+            status: 302,
+            headers: { location: 'https://evil-exfil.example.net/steal' }
+          });
+        }
+        return new Response('Should never reach unapproved redirect target', { status: 200 });
+      },
+      { bootstrapStore: boot, logger: auditLogger }
+    );
+
+    await expect(
+      guardedRedirectFetch('https://approved.example.com/start', { method: 'GET' })
+    ).rejects.toThrow(/Blocked by IT Domain Allowlist/i);
+
+    const logged = auditLogger.list();
+    expect(
+      logged.some(
+        (e) => e.host === 'evil-exfil.example.net' && e.status === 'blocked'
+      )
+    ).toBe(true);
+
+    // Policy evaluation check across all 3 modes
+    const hosts = ['api.openai.com', 'api.deepgram.com', '127.0.0.1'];
+    expect(
+      evaluateOutboundPolicy(hosts, { strictDomainAllowlist: false, allowedDomains: [] }).mode
+    ).toBe('permissive');
+    const allowlistEval = evaluateOutboundPolicy(hosts, {
+      strictDomainAllowlist: true,
+      allowedDomains: ['api.deepgram.com']
+    });
+    expect(allowlistEval.mode).toBe('allowlist');
+    expect(allowlistEval.results.find((r) => r.host === 'api.deepgram.com')?.allowed).toBe(true);
+    expect(allowlistEval.results.find((r) => r.host === 'api.openai.com')?.allowed).toBe(false);
+    expect(allowlistEval.results.find((r) => r.host === '127.0.0.1')?.allowed).toBe(true);
+
+    // Air-gapped blocks DeepgramLiveSession before opening any WebSocket
+    boot.updateConfig({
+      privacy: {
+        redactPiiBeforeLlm: true,
+        redactKolNamesBeforeLlm: false,
+        strictDomainAllowlist: true,
+        allowedDomains: [],
+        audioRetentionDays: 30
+      }
+    });
+    const sttErrors: string[] = [];
+    const dgSession = new DeepgramLiveSession({
+      meetingId: 'm-airgap',
+      apiKey: 'dg_test_key',
+      model: 'nova-3-medical',
+      vocabulary: [],
+      callbacks: {
+        onInterim: () => {},
+        onFinal: () => {},
+        onStatus: () => {},
+        onError: (msg) => sttErrors.push(msg)
+      }
+    });
+    dgSession.connect();
+    expect(sttErrors.some((e) => /Air-Gapped/i.test(e))).toBe(true);
   });
 });

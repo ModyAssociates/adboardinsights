@@ -1,4 +1,4 @@
-appId: com.adboardinsights.app
+appId: com.kepler26.adboardinsights
 productName: AdBoard Insights
 directories:
   buildResources: build
@@ -11,6 +11,7 @@ asarUnpack:
   - "**/onnxruntime-node/**"
   - "**/pdfjs-dist/**"
 mac:
+  icon: build/icon.icns
   category: public.app-category.productivity
   target:
     - target: dmg
@@ -29,6 +30,7 @@ mac:
     NSMicrophoneUsageDescription: AdBoard Insights needs microphone access to record live advisory boards and meetings locally.
     NSAudioCaptureUsageDescription: AdBoard Insights needs system audio access to capture remote participants during virtual and hybrid advisory boards.
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch:

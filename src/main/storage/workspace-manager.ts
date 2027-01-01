@@ -339,6 +339,13 @@ export class WorkspaceManager {
         }
       }
 
+      for (const rootFile of ['network-audit.jsonl', 'agency-glossary.json']) {
+        const srcFile = path.join(sourceRoot, rootFile);
+        if (fs.existsSync(srcFile)) {
+          fs.copyFileSync(srcFile, path.join(destRoot, rootFile));
+        }
+      }
+
       if (fs.existsSync(dbSrc)) {
         const destStat = fs.statSync(dbDest);
         if (!destStat.isFile() || destStat.size === 0) {

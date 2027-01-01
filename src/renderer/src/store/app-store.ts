@@ -15,6 +15,7 @@ import type {
   LiveAgentBundle,
   LiveAgentStatusEvent,
   LiveInsight,
+  LlmChatMessage,
   LlmProviderId,
   Meeting,
   MeetingAudioStats,
@@ -36,9 +37,18 @@ import type {
   UploadProgressEvent,
   UpsertBrandKitInput,
   UpsertGlossaryTermInput,
+  UpsertParticipantInput,
   VoiceprintModelStatus,
   WorkspaceStats
 } from '../../../shared/types';
+
+export type SettingsTabId =
+  | 'providers'
+  | 'automation'
+  | 'glossary'
+  | 'brands'
+  | 'privacy'
+  | 'license';
 
 interface AppState {
   bootstrapped: boolean;
@@ -74,6 +84,7 @@ interface AppState {
   summaryProgress: SummaryProgressEvent | null;
   privacyAudit: NetworkAuditEntry[];
   meetingAudioStats: MeetingAudioStats | null;
+  chatMessages: LlmChatMessage[];
 
   searchQuery: string;
   bookmarkedOnly: boolean;
@@ -89,15 +100,7 @@ interface AppState {
   showUploadModal: boolean;
   showDeliverablesModal: boolean;
   showSettingsModal: boolean;
-  settingsTab:
-    | 'storage'
-    | 'providers'
-    | 'voiceprints'
-    | 'glossary'
-    | 'copilot'
-    | 'brands'
-    | 'license'
-    | 'privacy';
+  settingsTab: SettingsTabId;
 
   setAudioLevel: (level: number) => void;
   setSearchQuery: (q: string) => void;
@@ -106,17 +109,7 @@ interface AppState {
   setShowNewMeetingModal: (open: boolean) => void;
   setShowUploadModal: (open: boolean) => void;
   setShowDeliverablesModal: (open: boolean) => void;
-  openSettings: (
-    tab?:
-      | 'storage'
-      | 'providers'
-      | 'voiceprints'
-      | 'glossary'
-      | 'copilot'
-      | 'brands'
-      | 'license'
-      | 'privacy'
-  ) => void;
+  openSettings: (tab?: SettingsTabId) => void;
   closeSettings: () => void;
 
   bootstrap: () => Promise<void>;
@@ -125,6 +118,13 @@ interface AppState {
   refreshMeetings: () => Promise<void>;
   selectMeeting: (meetingId: string | null) => Promise<void>;
   refreshActiveMeetingData: () => Promise<void>;
+  updateMeetingMetadata: (
+    meetingId: string,
+    patch: { title?: string; clientName?: string; therapeuticArea?: string }
+  ) => Promise<void>;
+  upsertParticipant: (input: UpsertParticipantInput) => Promise<void>;
+  askMeetingChat: (question: string, providerOverride?: LlmProviderId) => Promise<void>;
+  clearMeetingChat: () => Promise<void>;
   runTranscriptSearch: (query: string) => Promise<void>;
 
   assignSpeaker: (payload: {
@@ -269,6 +269,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   summaryProgress: null,
   privacyAudit: [],
   meetingAudioStats: null,
+  chatMessages: [],
 
   searchQuery: '',
   bookmarkedOnly: false,
@@ -289,7 +290,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   showUploadModal: false,
   showDeliverablesModal: false,
   showSettingsModal: false,
-  settingsTab: 'storage',
+  settingsTab: 'providers',
 
   setAudioLevel: (audioLevel) => set({ audioLevel }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
@@ -298,7 +299,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setShowNewMeetingModal: (showNewMeetingModal) => set({ showNewMeetingModal }),
   setShowUploadModal: (showUploadModal) => set({ showUploadModal }),
   setShowDeliverablesModal: (showDeliverablesModal) => set({ showDeliverablesModal }),
-  openSettings: (tab = 'storage') => {
+  openSettings: (tab = 'providers') => {
     set({ showSettingsModal: true, settingsTab: tab });
     void get().refreshPrivacyAudit();
   },
@@ -336,7 +337,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const firstId =
       recordingStats.state !== 'idle' && recordingStats.meetingId
         ? recordingStats.meetingId
-        : meetings[0]?.id ?? null;
+        : null;
 
     set({
       bootstrapped: true,
@@ -384,6 +385,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const meetings = workspaceStats.exists
       ? await window.adboardApi.listMeetings()
       : [];
+    const currentActiveId = get().activeMeetingId;
+    const stillExists =
+      currentActiveId && meetings.some((m) => m.id === currentActiveId);
+
     set({
       config,
       workspaceStats,
@@ -396,6 +401,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       privacyAudit,
       meetings
     });
+
+    if (currentActiveId && !stillExists) {
+      await get().selectMeeting(null);
+    }
   },
 
   refreshKeyStatuses: async () => {
@@ -426,6 +435,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activeSlideNumber: null,
         insights: [],
         meetingAudioStats: null,
+        chatMessages: [],
         memoryAtoms: [],
         talkTime: null,
         agentStatus: null,
@@ -459,7 +469,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       agentBundle,
       meetingSummary,
       deliverables,
-      meetingAudioStats
+      meetingAudioStats,
+      chatMessages
     ] = await Promise.all([
       window.adboardApi.listParticipants(meetingId),
       window.adboardApi.listTranscriptTurns(meetingId),
@@ -472,7 +483,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       window.adboardApi.getAgentState(meetingId),
       window.adboardApi.getMeetingSummary(meetingId),
       window.adboardApi.listDeliverables(meetingId),
-      window.adboardApi.getMeetingAudioStats(meetingId)
+      window.adboardApi.getMeetingAudioStats(meetingId),
+      window.adboardApi.listChatMessages(meetingId)
     ]);
 
     if (get().activeMeetingId === meetingId) {
@@ -492,6 +504,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         meetingSummary,
         deliverables,
         meetingAudioStats,
+        chatMessages,
         activeSlideNumber:
           meetingMeta?.activeSlideNumber ?? (slides[0]?.slideNumber ?? null)
       });
@@ -513,7 +526,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       agentBundle,
       meetingSummary,
       deliverables,
-      meetingAudioStats
+      meetingAudioStats,
+      chatMessages
     ] = await Promise.all([
       window.adboardApi.listParticipants(id),
       get().searchQuery.trim()
@@ -528,7 +542,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       window.adboardApi.getAgentState(id),
       window.adboardApi.getMeetingSummary(id),
       window.adboardApi.listDeliverables(id),
-      window.adboardApi.getMeetingAudioStats(id)
+      window.adboardApi.getMeetingAudioStats(id),
+      window.adboardApi.listChatMessages(id)
     ]);
     const refreshedMeeting = meetings.find((m) => m.id === id);
     set({
@@ -547,9 +562,70 @@ export const useAppStore = create<AppState>((set, get) => ({
       meetingSummary,
       deliverables,
       meetingAudioStats,
+      chatMessages,
       activeSlideNumber:
         refreshedMeeting?.activeSlideNumber ?? (slides[0]?.slideNumber ?? null)
     });
+  },
+
+  updateMeetingMetadata: async (meetingId, patch) => {
+    await window.adboardApi.updateMeeting(meetingId, patch);
+    await get().refreshActiveMeetingData();
+  },
+
+  upsertParticipant: async (input) => {
+    await window.adboardApi.upsertParticipant(input);
+    await get().refreshActiveMeetingData();
+  },
+
+  askMeetingChat: async (question, providerOverride) => {
+    const meetingId = get().activeMeetingId;
+    if (!meetingId) return;
+    const trimmed = question.trim();
+    if (!trimmed) return;
+    const prevMessages = get().chatMessages;
+    const userMsg: LlmChatMessage = {
+      role: 'user',
+      content: trimmed,
+      timestamp: new Date().toISOString()
+    };
+    set({ chatMessages: [...prevMessages, userMsg] });
+    try {
+      const res = await window.adboardApi.askTranscript({
+        meetingId,
+        question: trimmed,
+        history: prevMessages,
+        providerOverride
+      });
+      if (get().activeMeetingId === meetingId) {
+        set((state) => ({
+          chatMessages: [
+            ...state.chatMessages,
+            {
+              role: 'assistant',
+              content: res.reply,
+              timestamp: new Date().toISOString(),
+              provider: res.provider,
+              model: res.model
+            }
+          ]
+        }));
+      }
+    } catch (err) {
+      if (get().activeMeetingId === meetingId) {
+        set({ chatMessages: prevMessages });
+      }
+      throw err;
+    }
+  },
+
+  clearMeetingChat: async () => {
+    const meetingId = get().activeMeetingId;
+    if (!meetingId) return;
+    await window.adboardApi.clearChatMessages(meetingId);
+    if (get().activeMeetingId === meetingId) {
+      set({ chatMessages: [] });
+    }
   },
 
   runTranscriptSearch: async (query) => {

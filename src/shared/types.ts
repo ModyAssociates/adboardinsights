@@ -14,6 +14,7 @@ export type MeetingStatus = 'draft' | 'recording' | 'paused' | 'processing' | 'c
 export type MeetingSourceType = 'live' | 'upload';
 export type AudioCaptureMode = 'mic' | 'system-only' | 'system-and-mic';
 export type ExportFormat = 'md' | 'txt' | 'json';
+export type AppThemeMode = 'light' | 'dark' | 'system';
 
 export interface DeepgramSettings {
   model: 'nova-3-medical' | 'nova-3' | 'nova-2-medical';
@@ -84,6 +85,7 @@ export interface BootstrapConfig {
   voiceprint?: VoiceprintSettings;
   agent?: LiveAgentSettings;
   privacy?: PrivacySettings;
+  theme?: AppThemeMode;
   onboardingCompleted: boolean;
 }
 
@@ -693,4 +695,16 @@ export interface AudioPurgeResult {
   deletedFiles: number;
   freedBytes: number;
   clearedSegments: number;
+}
+
+export interface PrivacyHostCheckResult {
+  host: string;
+  allowed: boolean;
+  reason?: string;
+}
+
+export interface PrivacyPolicyTestResult {
+  mode: 'permissive' | 'allowlist' | 'air-gapped';
+  results: PrivacyHostCheckResult[];
+  auditEntries: NetworkAuditEntry[];
 }

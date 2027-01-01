@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -7,12 +7,15 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Eye,
   GitCompareArrows,
   Lightbulb,
   Loader2,
+  MoreHorizontal,
   Presentation,
   RefreshCw,
   RotateCcw,
+  Settings,
   Sparkles,
   Users,
   X
@@ -32,6 +35,7 @@ import type {
   TalkTimeSummary,
   TranscriptTurn
 } from '../../../shared/types';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface LiveCopilotPanelProps {
   meeting: Meeting;
@@ -193,6 +197,28 @@ export function LiveCopilotPanel({
   const [filter, setFilter] = useState<'all' | 'probes' | 'balance' | 'slides'>('all');
   const [showLedger, setShowLedger] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
 
   const agentCfg = config.agent ?? DEFAULT_AGENT_SETTINGS;
   const hasLlmKey = isLlmProviderReady(config.activeLlm, config, keyStatuses);
@@ -213,7 +239,9 @@ export function LiveCopilotPanel({
     return ins.category === 'slide_data' || ins.category === 'consensus';
   });
 
-  const kolSpeakers = (talkTime?.speakers ?? []).filter((s) => s.kolSharePct > 0 || s.role === 'kol');
+  const kolSpeakers = (talkTime?.speakers ?? []).filter(
+    (s) => s.kolSharePct > 0 || s.role === 'kol'
+  );
   const allSpeakers = talkTime?.speakers ?? [];
 
   const handleCopyPrompt = async (id: string, text: string) => {
@@ -226,50 +254,41 @@ export function LiveCopilotPanel({
     }
   };
 
+  const handleConfirmReset = async () => {
+    setResetting(true);
+    try {
+      await onResetAndReanalyze();
+      setConfirmResetOpen(false);
+    } finally {
+      setResetting(false);
+    }
+  };
+
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      {/* Top Copilot Controls */}
-      <div className="border-b border-slate-200 bg-white px-3 py-2.5 space-y-2">
+      {/* Clean Copilot Control Strip */}
+      <div className="border-b border-slate-200/80 bg-white px-3 py-2 space-y-2">
         <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => void onToggleCopilotEnabled(!agentCfg.enabled)}
+            title="Turn automatic background moderation analysis on or off"
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold border transition-colors cursor-pointer ${
+              agentCfg.enabled
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                : 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            <Bot className="h-3 w-3" />
+            {agentCfg.enabled ? 'Auto: On' : 'Auto: Off'}
+          </button>
+
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void onToggleCopilotEnabled(!agentCfg.enabled)}
-              title="Turn automatic background moderation analysis on or off"
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold border transition-colors ${
-                agentCfg.enabled
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                  : 'bg-slate-100 border-slate-300 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              <Bot className="h-3 w-3" />
-              {agentCfg.enabled ? 'Copilot: On' : 'Copilot: Off'}
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenCopilotSettings}
-              className="text-[10px] text-slate-500 hover:text-indigo-700 underline"
-            >
-              Settings
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              disabled={isAnalyzing || turns.length === 0}
-              onClick={() => void onResetAndReanalyze()}
-              title="Re-scan the entire transcript from the beginning"
-              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
             <button
               type="button"
               disabled={isAnalyzing || turns.length === 0}
               onClick={() => void onAnalyzeNow()}
-              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-45"
+              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-45 cursor-pointer"
             >
               {isAnalyzing ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -278,6 +297,57 @@ export function LiveCopilotPanel({
               )}
               {isAnalyzing ? 'Analyzing...' : 'Analyze Now'}
             </button>
+
+            <div ref={menuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuOpen((o) => !o)}
+                title="Copilot options"
+                className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800 cursor-pointer"
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </button>
+
+              {menuOpen && (
+                <div className="absolute right-0 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white shadow-xl py-1 z-40 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenCopilotSettings();
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Settings className="h-3.5 w-3.5 text-slate-400" />
+                    <span>Copilot Settings</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void onRestoreDismissed();
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Eye className="h-3.5 w-3.5 text-slate-400" />
+                    <span>Restore Hidden Insights</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-100" />
+                  <button
+                    type="button"
+                    disabled={isAnalyzing || turns.length === 0}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setConfirmResetOpen(true);
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-rose-600 hover:bg-rose-50 disabled:opacity-40 flex items-center gap-2 cursor-pointer font-medium"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset &amp; Re-analyze All...</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -322,23 +392,25 @@ export function LiveCopilotPanel({
             </p>
           ) : (
             <>
-              {kolSpeakers.length > 0 && talkTime && talkTime.totalKolTalkMs > 0 && (
-                <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
-                  {kolSpeakers
-                    .filter((s) => s.kolSharePct > 0)
-                    .map((s) => (
-                      <div
-                        key={s.name + s.speakerLabel}
-                        title={`${s.name}: ${s.kolSharePct}%`}
-                        style={{
-                          width: `${s.kolSharePct}%`,
-                          backgroundColor: s.color
-                        }}
-                        className="h-full transition-all duration-300"
-                      />
-                    ))}
-                </div>
-              )}
+              {kolSpeakers.length > 0 &&
+                talkTime &&
+                talkTime.totalKolTalkMs > 0 && (
+                  <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
+                    {kolSpeakers
+                      .filter((s) => s.kolSharePct > 0)
+                      .map((s) => (
+                        <div
+                          key={s.name + s.speakerLabel}
+                          title={`${s.name}: ${s.kolSharePct}%`}
+                          style={{
+                            width: `${s.kolSharePct}%`,
+                            backgroundColor: s.color
+                          }}
+                          className="h-full transition-all duration-300"
+                        />
+                      ))}
+                  </div>
+                )}
 
               <div className="space-y-1.5">
                 {allSpeakers.slice(0, 7).map((s) => {
@@ -392,40 +464,29 @@ export function LiveCopilotPanel({
           )}
         </div>
 
-        {/* Insights Filter Bar */}
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1 flex-wrap">
-            {(
-              [
-                { id: 'all', label: `All (${insights.length})` },
-                { id: 'probes', label: 'Probes' },
-                { id: 'balance', label: 'Balance' },
-                { id: 'slides', label: 'Slides & Data' }
-              ] as const
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setFilter(f.id)}
-                className={`rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
-                  filter === f.id
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void onRestoreDismissed()}
-            title="Show any previously dismissed insights"
-            className="text-[10px] text-slate-400 hover:text-indigo-600 shrink-0"
-          >
-            Restore hidden
-          </button>
+        {/* Clean Insights Filter Bar */}
+        <div className="flex items-center gap-1 flex-wrap">
+          {(
+            [
+              { id: 'all', label: `All (${insights.length})` },
+              { id: 'probes', label: 'Probes' },
+              { id: 'balance', label: 'Balance' },
+              { id: 'slides', label: 'Slides & Data' }
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFilter(f.id)}
+              className={`rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+                filter === f.id
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
 
         {/* Live Copilot Alerts Feed */}
@@ -473,7 +534,8 @@ export function LiveCopilotPanel({
                         {ins.category === 'slide_data' && (
                           <Presentation className="h-3 w-3" />
                         )}
-                        {(ins.category === 'probe' || ins.category === 'consensus') && (
+                        {(ins.category === 'probe' ||
+                          ins.category === 'consensus') && (
                           <Sparkles className="h-3 w-3" />
                         )}
                         {meta.label}
@@ -487,7 +549,7 @@ export function LiveCopilotPanel({
                       type="button"
                       onClick={() => void onDismissInsight(ins.id)}
                       title="Hide this insight"
-                      className="text-slate-300 hover:text-slate-600 p-0.5 shrink-0"
+                      className="text-slate-300 hover:text-slate-600 p-0.5 shrink-0 cursor-pointer"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -496,7 +558,9 @@ export function LiveCopilotPanel({
                   <div className="text-xs font-semibold text-slate-900 leading-snug">
                     {ins.title}
                   </div>
-                  <p className="text-[11px] text-slate-600 leading-relaxed">{ins.body}</p>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    {ins.body}
+                  </p>
 
                   {ins.suggestedPrompt && (
                     <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/70 p-2.5 space-y-1.5">
@@ -506,8 +570,10 @@ export function LiveCopilotPanel({
                         </span>
                         <button
                           type="button"
-                          onClick={() => void handleCopyPrompt(ins.id, ins.suggestedPrompt)}
-                          className="inline-flex items-center gap-1 rounded bg-white border border-indigo-200 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100"
+                          onClick={() =>
+                            void handleCopyPrompt(ins.id, ins.suggestedPrompt)
+                          }
+                          className="inline-flex items-center gap-1 rounded bg-white border border-indigo-200 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
                         >
                           {copiedId === ins.id ? (
                             <>
@@ -558,7 +624,7 @@ export function LiveCopilotPanel({
           <button
             type="button"
             onClick={() => setShowLedger((s) => !s)}
-            className="w-full flex items-center justify-between px-3 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+            className="w-full flex items-center justify-between px-3 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
           >
             <span className="flex items-center gap-1.5">
               {showLedger ? (
@@ -569,7 +635,9 @@ export function LiveCopilotPanel({
               Tracked KOL Stances ({memoryAtoms.length})
             </span>
             <span className="text-[10px] font-normal text-slate-400">
-              {meeting.activeSlideNumber ? `Slide ${meeting.activeSlideNumber}` : 'Session Memory'}
+              {meeting.activeSlideNumber
+                ? `Slide ${meeting.activeSlideNumber}`
+                : 'Session Memory'}
             </span>
           </button>
 
@@ -618,6 +686,17 @@ export function LiveCopilotPanel({
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmResetOpen}
+        title="Reset & re-analyze this entire session?"
+        description="This clears existing Copilot alerts and tracked KOL memory entries for this advisory board, then re-scans the full transcript from the start using your active AI key."
+        confirmLabel="Reset & Re-analyze"
+        tone="danger"
+        busy={resetting}
+        onCancel={() => setConfirmResetOpen(false)}
+        onConfirm={handleConfirmReset}
+      />
     </div>
   );
 }

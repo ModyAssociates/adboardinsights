@@ -14,6 +14,8 @@ import type {
   InsightCategory,
   InsightSeverity,
   LiveInsight,
+  LlmChatMessage,
+  LlmProviderId,
   Meeting,
   MeetingDocument,
   MeetingSlide,
@@ -638,6 +640,31 @@ export class AdboardDatabase {
 
         this.db
           .prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?)')
+          .run(nowIso());
+      });
+    }
+
+    const appliedV6 = this.db
+      .prepare('SELECT version FROM schema_migrations WHERE version = 6')
+      .get() as { version: number } | undefined;
+
+    if (!appliedV6) {
+      this.inTransaction(() => {
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS meeting_chat_messages (
+            id TEXT PRIMARY KEY,
+            meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            provider TEXT,
+            model TEXT,
+            created_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS idx_chat_meeting ON meeting_chat_messages(meeting_id, created_at);
+        `);
+
+        this.db
+          .prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?)')
           .run(nowIso());
       });
     }
@@ -2584,10 +2611,68 @@ export class AdboardDatabase {
     return this.inTransaction(() => {
       const libRes = this.db.prepare('DELETE FROM voice_library').run();
       const vpRes = this.db.prepare('DELETE FROM meeting_voiceprints').run();
+      this.db.prepare('UPDATE participants SET voiceprint_json = NULL').run();
       return {
         libraryDeleted: Number(libRes.changes),
         meetingVoiceprintsDeleted: Number(vpRes.changes)
       };
     });
+  }
+
+  listChatMessages(meetingId: string): LlmChatMessage[] {
+    const rows = this.db
+      .prepare(
+        `SELECT role, content, provider, model, created_at
+         FROM meeting_chat_messages
+         WHERE meeting_id = ?
+         ORDER BY created_at ASC, rowid ASC`
+      )
+      .all(meetingId) as Array<{
+      role: string;
+      content: string;
+      provider: string | null;
+      model: string | null;
+      created_at: string;
+    }>;
+
+    return rows.map((r) => ({
+      role: r.role === 'assistant' ? 'assistant' : 'user',
+      content: r.content,
+      timestamp: r.created_at,
+      provider: r.provider ? (r.provider as LlmProviderId) : undefined,
+      model: r.model ?? undefined
+    }));
+  }
+
+  appendChatMessage(meetingId: string, msg: LlmChatMessage): LlmChatMessage {
+    const ts = msg.timestamp || nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO meeting_chat_messages (
+          id, meeting_id, role, content, provider, model, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        randomUUID(),
+        meetingId,
+        msg.role,
+        msg.content,
+        msg.provider ?? null,
+        msg.model ?? null,
+        ts
+      );
+    return {
+      role: msg.role,
+      content: msg.content,
+      timestamp: ts,
+      provider: msg.provider,
+      model: msg.model
+    };
+  }
+
+  clearChatMessages(meetingId: string): void {
+    this.db
+      .prepare('DELETE FROM meeting_chat_messages WHERE meeting_id = ?')
+      .run(meetingId);
   }
 }

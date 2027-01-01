@@ -262,4 +262,45 @@ describe('AdboardDatabase', () => {
     expect(db.deleteVoiceLibraryEntry(savedLib.id)).toBe(true);
     expect(db.listVoiceLibraryEntries()).toHaveLength(0);
   });
+
+  it('persists per-meeting chat messages and clears them cleanly on clear or meeting delete', () => {
+    const meeting = db.createMeeting({
+      title: 'Chat Persistence Test',
+      folderName: '2027-01-01_Chat-Test'
+    });
+
+    expect(db.listChatMessages(meeting.id)).toEqual([]);
+
+    db.appendChatMessage(meeting.id, {
+      role: 'user',
+      content: 'Which KOL mentioned GI tolerability?',
+      timestamp: '2027-01-01T12:00:00.000Z'
+    });
+    db.appendChatMessage(meeting.id, {
+      role: 'assistant',
+      content: 'Elena Rostova, MD flagged Cycle-1 nausea at 00:04:12.',
+      timestamp: '2027-01-01T12:00:02.000Z',
+      provider: 'openai',
+      model: 'gpt-4.1-mini'
+    });
+
+    const loaded = db.listChatMessages(meeting.id);
+    expect(loaded).toHaveLength(2);
+    expect(loaded[0].role).toBe('user');
+    expect(loaded[1].role).toBe('assistant');
+    expect(loaded[1].provider).toBe('openai');
+    expect(loaded[1].model).toBe('gpt-4.1-mini');
+
+    db.clearChatMessages(meeting.id);
+    expect(db.listChatMessages(meeting.id)).toEqual([]);
+
+    db.appendChatMessage(meeting.id, {
+      role: 'user',
+      content: 'Follow-up after clear',
+      timestamp: '2027-01-01T12:05:00.000Z'
+    });
+    expect(db.listChatMessages(meeting.id)).toHaveLength(1);
+    db.deleteMeeting(meeting.id);
+    expect(db.listChatMessages(meeting.id)).toEqual([]);
+  });
 });

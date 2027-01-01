@@ -137,6 +137,7 @@ export const DEFAULT_BOOTSTRAP_CONFIG: BootstrapConfig = {
   voiceprint: DEFAULT_VOICEPRINT_SETTINGS,
   agent: DEFAULT_AGENT_SETTINGS,
   privacy: DEFAULT_PRIVACY_SETTINGS,
+  theme: 'light',
   onboardingCompleted: false
 };
 

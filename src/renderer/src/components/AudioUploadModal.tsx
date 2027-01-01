@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FileAudio, Loader2, Upload, X } from 'lucide-react';
 import type {
   BatchSttProviderId,
@@ -34,6 +34,16 @@ export function AudioUploadModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [submitting, onClose]);
+
   const hasKeyForProvider = Boolean(
     keyStatuses.find((k) => k.provider === provider)?.hasKey
   );
@@ -60,7 +70,7 @@ export function AudioUploadModal({
       return;
     }
     if (!hasKeyForProvider) {
-      setError(`No API key configured for ${provider}. Add your key in Settings -> BYOK Providers.`);
+      setError(`No API key configured for ${provider}. Add your key in Settings -> AI & Transcription.`);
       return;
     }
 
@@ -118,7 +128,7 @@ export function AudioUploadModal({
                     {filePath || 'No file selected (.mp3, .wav, .m4a, .mp4, .webm, .ogg)'}
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    Copied into your local AdBoard folder &amp; chunked automatically with FFmpeg
+                    Copied into your local AdBoard folder and prepared automatically for long recordings
                   </div>
                 </div>
               </div>
@@ -176,7 +186,7 @@ export function AudioUploadModal({
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Transcription Provider (BYOK)
+              Transcription Service
             </label>
             <select
               disabled={submitting}

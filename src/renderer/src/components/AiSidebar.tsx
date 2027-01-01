@@ -1,21 +1,17 @@
 import { useState } from 'react';
 import {
   Bot,
-  FileText,
-  FolderOpen,
-  HardDrive,
   Loader2,
-  MessageSquareText,
+  Pencil,
+  Plus,
   Presentation,
   Send,
   Sparkles,
   Trash2,
   Users
 } from 'lucide-react';
-import { formatDurationMs } from '../../../shared/format';
-import { LLM_PROVIDER_OPTIONS, isLlmProviderReady } from '../../../shared/providers';
+import { isLlmProviderReady } from '../../../shared/providers';
 import type {
-  AudioSegment,
   BootstrapConfig,
   DeckIngestProgressEvent,
   GlossaryTermEntry,
@@ -28,16 +24,18 @@ import type {
   MeetingSlide,
   MemoryAtom,
   Participant,
+  ParticipantRole,
   ProviderKeyStatus,
   TalkTimeSummary,
   TranscriptTurn,
-  UpsertGlossaryTermInput
+  UpsertGlossaryTermInput,
+  UpsertParticipantInput
 } from '../../../shared/types';
 import { GlossaryPanel } from './GlossaryPanel';
 import { LiveCopilotPanel } from './LiveCopilotPanel';
 import { SlideDeckPanel } from './SlideDeckPanel';
 
-export type SidebarTab = 'copilot' | 'ai' | 'slides' | 'roster';
+export type SidebarTab = 'copilot' | 'slides' | 'people';
 
 interface AiSidebarProps {
   activeTab: SidebarTab;
@@ -45,7 +43,6 @@ interface AiSidebarProps {
   meeting: Meeting;
   participants: Participant[];
   turns: TranscriptTurn[];
-  segments: AudioSegment[];
   slides: MeetingSlide[];
   documents: MeetingDocument[];
   glossary: GlossaryTermEntry[];
@@ -56,6 +53,7 @@ interface AiSidebarProps {
   activeSlideNumber: number | null;
   slideAutoFollow: boolean;
   deckProgress: DeckIngestProgressEvent | null;
+  chatMessages: LlmChatMessage[];
   config: BootstrapConfig;
   keyStatuses: ProviderKeyStatus[];
   onOpenSettingsProviders: () => void;
@@ -65,6 +63,8 @@ interface AiSidebarProps {
   onResetAndReanalyze: () => Promise<void>;
   onDismissInsight: (insightId: string) => Promise<void>;
   onRestoreDismissedInsights: () => Promise<void>;
+  onAskChat: (question: string, providerOverride?: LlmProviderId) => Promise<void>;
+  onClearChat: () => Promise<void>;
   onSetActiveSlide: (slideNumber: number | null) => Promise<void>;
   onSetAutoFollow: (enabled: boolean) => Promise<void>;
   onIngestFile: (
@@ -76,6 +76,7 @@ interface AiSidebarProps {
     llmUsed: boolean;
   } | null>;
   onDeleteDocument: (docId: string) => Promise<void>;
+  onUpsertParticipant: (input: UpsertParticipantInput) => Promise<void>;
   onUpsertGlossaryTerm: (entry: UpsertGlossaryTermInput) => Promise<void>;
   onDeleteGlossaryTerm: (termId: string) => Promise<void>;
   onRebuildGlossary: () => Promise<void>;
@@ -95,7 +96,6 @@ export function AiSidebar({
   meeting,
   participants,
   turns,
-  segments,
   slides,
   documents,
   glossary,
@@ -106,6 +106,7 @@ export function AiSidebar({
   activeSlideNumber,
   slideAutoFollow,
   deckProgress,
+  chatMessages,
   config,
   keyStatuses,
   onOpenSettingsProviders,
@@ -115,73 +116,111 @@ export function AiSidebar({
   onResetAndReanalyze,
   onDismissInsight,
   onRestoreDismissedInsights,
+  onAskChat,
+  onClearChat,
   onSetActiveSlide,
   onSetAutoFollow,
   onIngestFile,
   onDeleteDocument,
+  onUpsertParticipant,
   onUpsertGlossaryTerm,
   onDeleteGlossaryTerm,
   onRebuildGlossary,
   onSaveToAgencyGlossary,
   onRefreshMeeting
 }: AiSidebarProps) {
-  const [selectedLlm, setSelectedLlm] = useState<LlmProviderId>(config.activeLlm);
-  const [messages, setMessages] = useState<LlmChatMessage[]>([]);
+  const [copilotMode, setCopilotMode] = useState<'insights' | 'ask'>('insights');
   const [input, setInput] = useState('');
   const [asking, setAsking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
 
-  const hasLlmKey = isLlmProviderReady(selectedLlm, config, keyStatuses);
+  const [showParticipantForm, setShowParticipantForm] = useState(false);
+  const [editingParticipantId, setEditingParticipantId] = useState<
+    string | undefined
+  >(undefined);
+  const [pName, setPName] = useState('');
+  const [pRole, setPRole] = useState<ParticipantRole>('kol');
+  const [pAffiliation, setPAffiliation] = useState('');
+  const [savingParticipant, setSavingParticipant] = useState(false);
+
+  const activeLlm = config.activeLlm;
+  const hasLlmKey = isLlmProviderReady(activeLlm, config, keyStatuses);
 
   const handleAsk = async (questionText: string) => {
     const trimmed = questionText.trim();
     if (!trimmed || asking) return;
     if (!hasLlmKey) {
-      setError(`No API key configured for ${selectedLlm}. Add your key in Settings -> API Keys.`);
+      setChatError(
+        `No API key configured for ${activeLlm}. Add your key in Settings -> AI & Transcription.`
+      );
       return;
     }
 
-    const userMsg: LlmChatMessage = {
-      role: 'user',
-      content: trimmed,
-      timestamp: new Date().toISOString()
-    };
-    setMessages((prev) => [...prev, userMsg]);
     setInput('');
-    setError(null);
+    setChatError(null);
     setAsking(true);
 
     try {
-      const res = await window.adboardApi.askTranscript({
-        meetingId: meeting.id,
-        question: trimmed,
-        history: messages,
-        providerOverride: selectedLlm
-      });
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: res.reply,
-          timestamp: new Date().toISOString(),
-          provider: res.provider,
-          model: res.model
-        }
-      ]);
+      await onAskChat(trimmed, activeLlm);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setChatError(err instanceof Error ? err.message : String(err));
     } finally {
       setAsking(false);
     }
   };
 
+  const openAddParticipant = () => {
+    setEditingParticipantId(undefined);
+    setPName('');
+    setPRole('kol');
+    setPAffiliation('');
+    setShowParticipantForm(true);
+  };
+
+  const openEditParticipant = (p: Participant) => {
+    setEditingParticipantId(p.id);
+    setPName(p.name);
+    setPRole(p.role);
+    setPAffiliation(p.affiliation);
+    setShowParticipantForm(true);
+  };
+
+  const handleSaveParticipant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pName.trim()) return;
+    setSavingParticipant(true);
+    try {
+      const existing = editingParticipantId
+        ? participants.find((x) => x.id === editingParticipantId)
+        : undefined;
+      await onUpsertParticipant({
+        id: editingParticipantId,
+        meetingId: meeting.id,
+        name: pName.trim(),
+        role: pRole,
+        affiliation: pAffiliation.trim(),
+        speakerLabel: existing?.speakerLabel ?? undefined,
+        color: existing?.color
+      });
+      setShowParticipantForm(false);
+      setEditingParticipantId(undefined);
+      setPName('');
+      setPAffiliation('');
+    } finally {
+      setSavingParticipant(false);
+    }
+  };
+
+  const docsBadgeCount = slides.length > 0 ? slides.length : documents.length;
+
   return (
-    <aside className="flex flex-col h-full border-l border-slate-200 bg-slate-50/70 w-[360px] xl:w-[420px] shrink-0 min-h-0">
-      <div className="flex items-center border-b border-slate-200 bg-white px-1.5 pt-2.5">
+    <aside className="flex flex-col h-full border-l border-slate-200/90 bg-slate-50/60 w-[360px] xl:w-[410px] shrink-0 min-h-0">
+      {/* 3 Spacious, Clear Navigation Tabs */}
+      <div className="flex items-center border-b border-slate-200/90 bg-white px-2 pt-2">
         <button
           type="button"
           onClick={() => onTabChange('copilot')}
-          className={`flex-1 inline-flex items-center justify-center gap-1 pb-2.5 text-[11px] font-semibold border-b-2 transition-colors ${
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 pb-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
             activeTab === 'copilot'
               ? 'border-indigo-600 text-indigo-700'
               : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -190,218 +229,244 @@ export function AiSidebar({
           <Bot className="h-3.5 w-3.5" />
           Copilot
           {insights.length > 0 && (
-            <span className="rounded-full bg-indigo-100 px-1.5 py-0.2 text-[9px] font-bold text-indigo-700 tabular-nums">
+            <span className="rounded-full bg-indigo-100 px-1.5 py-0.2 text-[10px] font-bold text-indigo-700 tabular-nums">
               {insights.length}
             </span>
           )}
         </button>
-        <button
-          type="button"
-          onClick={() => onTabChange('ai')}
-          className={`flex-1 inline-flex items-center justify-center gap-1 pb-2.5 text-[11px] font-semibold border-b-2 transition-colors ${
-            activeTab === 'ai'
-              ? 'border-indigo-600 text-indigo-700'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          Ask AI
-        </button>
+
         <button
           type="button"
           onClick={() => onTabChange('slides')}
-          className={`flex-1 inline-flex items-center justify-center gap-1 pb-2.5 text-[11px] font-semibold border-b-2 transition-colors ${
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 pb-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
             activeTab === 'slides'
               ? 'border-indigo-600 text-indigo-700'
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
           <Presentation className="h-3.5 w-3.5" />
-          Slides ({slides.length})
+          Slides &amp; Docs
+          {docsBadgeCount > 0 && (
+            <span className="text-[10px] font-semibold text-slate-400 tabular-nums">
+              ({docsBadgeCount})
+            </span>
+          )}
         </button>
+
         <button
           type="button"
-          onClick={() => onTabChange('roster')}
-          className={`flex-1 inline-flex items-center justify-center gap-1 pb-2.5 text-[11px] font-semibold border-b-2 transition-colors ${
-            activeTab === 'roster'
+          onClick={() => onTabChange('people')}
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 pb-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+            activeTab === 'people'
               ? 'border-indigo-600 text-indigo-700'
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
           <Users className="h-3.5 w-3.5" />
-          KOLs
+          People &amp; Terms
         </button>
       </div>
 
+      {/* Tab 1: Unified Copilot (Live Insights + Persisted Ask AI) */}
       {activeTab === 'copilot' && (
-        <LiveCopilotPanel
-          meeting={meeting}
-          turns={turns}
-          slides={slides}
-          insights={insights}
-          memoryAtoms={memoryAtoms}
-          talkTime={talkTime}
-          agentStatus={agentStatus}
-          config={config}
-          keyStatuses={keyStatuses}
-          onAnalyzeNow={onAnalyzeNow}
-          onResetAndReanalyze={onResetAndReanalyze}
-          onDismissInsight={onDismissInsight}
-          onRestoreDismissed={onRestoreDismissedInsights}
-          onJumpToSlide={(slideNum) => {
-            void onSetActiveSlide(slideNum);
-            onTabChange('slides');
-          }}
-          onToggleCopilotEnabled={onToggleCopilotEnabled}
-          onOpenCopilotSettings={onOpenCopilotSettings}
-          onOpenSettingsProviders={onOpenSettingsProviders}
-        />
-      )}
-
-      {activeTab === 'ai' && (
         <div className="flex-1 flex flex-col min-h-0">
-          <div className="border-b border-slate-200 bg-white px-3.5 py-2 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-slate-600">AI Model</span>
-            <select
-              value={selectedLlm}
-              onChange={(e) => setSelectedLlm(e.target.value as LlmProviderId)}
-              className="rounded-md border border-slate-300 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-800"
-            >
-              {LLM_PROVIDER_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="mx-3 mt-3 rounded-xl border border-indigo-200/80 bg-indigo-50/70 p-3 text-[11px] text-indigo-900 leading-relaxed space-y-1.5">
-            <div className="font-semibold flex items-center gap-1.5">
-              <MessageSquareText className="h-3.5 w-3.5 text-indigo-600" />
-              Transcript &amp; Deck Q&amp;A Assistant
-            </div>
-            <p>
-              Ask questions about what KOLs and attendees have said so far using your configured {selectedLlm.toUpperCase()} API key.
-            </p>
-            <div className="flex flex-wrap gap-1.5 pt-0.5 text-[10px]">
-              {activeSlideNumber ? (
-                <button
-                  type="button"
-                  onClick={() => onTabChange('slides')}
-                  className="rounded-full bg-white border border-indigo-200 px-2 py-0.5 font-semibold text-indigo-700 hover:bg-indigo-100"
-                >
-                  Following Slide {activeSlideNumber}
-                </button>
-              ) : null}
+          <div className="border-b border-slate-200/80 bg-white px-3 py-2">
+            <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-[11px]">
               <button
                 type="button"
-                onClick={() => onTabChange('roster')}
-                className="rounded-full bg-white border border-indigo-200 px-2 py-0.5 font-medium text-indigo-700 hover:bg-indigo-100"
+                onClick={() => setCopilotMode('insights')}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1 font-semibold transition-all cursor-pointer ${
+                  copilotMode === 'insights'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                {glossary.length} scientific terms active
+                <Bot className="h-3 w-3 text-indigo-600" />
+                Live Insights
+                {insights.length > 0 && (
+                  <span className="tabular-nums text-[10px] text-indigo-600">
+                    ({insights.length})
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCopilotMode('ask')}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1 font-semibold transition-all cursor-pointer ${
+                  copilotMode === 'ask'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Sparkles className="h-3 w-3 text-indigo-600" />
+                Ask AI
+                {chatMessages.length > 0 && (
+                  <span className="tabular-nums text-[10px] text-slate-400">
+                    ({chatMessages.length})
+                  </span>
+                )}
               </button>
             </div>
           </div>
 
-          {!hasLlmKey && (
-            <div className="mx-3 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 flex items-center justify-between gap-2">
-              <span>No key saved for {selectedLlm}.</span>
-              <button
-                type="button"
-                onClick={onOpenSettingsProviders}
-                className="font-semibold underline shrink-0"
-              >
-                Add Key
-              </button>
-            </div>
-          )}
-
-          <div className="flex-1 overflow-y-auto p-3 space-y-3">
-            {messages.length === 0 ? (
-              <div className="space-y-2 pt-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-1">
-                  Quick Prompts
-                </div>
-                {STARTER_PROMPTS.map((prompt) => (
+          {copilotMode === 'insights' ? (
+            <LiveCopilotPanel
+              meeting={meeting}
+              turns={turns}
+              slides={slides}
+              insights={insights}
+              memoryAtoms={memoryAtoms}
+              talkTime={talkTime}
+              agentStatus={agentStatus}
+              config={config}
+              keyStatuses={keyStatuses}
+              onAnalyzeNow={onAnalyzeNow}
+              onResetAndReanalyze={onResetAndReanalyze}
+              onDismissInsight={onDismissInsight}
+              onRestoreDismissed={onRestoreDismissedInsights}
+              onJumpToSlide={(slideNum) => {
+                void onSetActiveSlide(slideNum);
+                onTabChange('slides');
+              }}
+              onToggleCopilotEnabled={onToggleCopilotEnabled}
+              onOpenCopilotSettings={onOpenCopilotSettings}
+              onOpenSettingsProviders={onOpenSettingsProviders}
+            />
+          ) : (
+            <div className="flex-1 flex flex-col min-h-0">
+              {!hasLlmKey && (
+                <div className="mx-3 mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 flex items-center justify-between gap-2">
+                  <span>No API key saved for {activeLlm}.</span>
                   <button
-                    key={prompt}
                     type="button"
-                    disabled={turns.length === 0 && slides.length === 0}
-                    onClick={() => void handleAsk(prompt)}
-                    className="w-full text-left rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/40 disabled:opacity-45 transition-colors"
+                    onClick={onOpenSettingsProviders}
+                    className="font-semibold underline shrink-0"
                   >
-                    {prompt}
+                    Add Key
                   </button>
-                ))}
-              </div>
-            ) : (
-              messages.map((m, i) => (
-                <div
-                  key={`${m.timestamp}-${i}`}
-                  className={`rounded-xl px-3 py-2.5 text-xs leading-relaxed ${
-                    m.role === 'user'
-                      ? 'bg-indigo-600 text-white ml-6'
-                      : 'bg-white border border-slate-200 text-slate-800 mr-2'
-                  }`}
-                >
-                  <div className="whitespace-pre-wrap select-text">{m.content}</div>
-                  {m.model && (
-                    <div className="mt-1.5 text-[10px] text-slate-400">
-                      {m.provider} • {m.model}
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                {chatMessages.length === 0 ? (
+                  <div className="space-y-2.5 pt-2">
+                    <p className="text-xs text-slate-500 px-1 leading-relaxed">
+                      Ask questions across the transcript, slide deck, and{' '}
+                      {glossary.length} active scientific terms. Conversations are
+                      saved locally with this advisory board.
+                    </p>
+                    <div className="space-y-1.5">
+                      {STARTER_PROMPTS.map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          disabled={turns.length === 0 && slides.length === 0}
+                          onClick={() => void handleAsk(prompt)}
+                          className="w-full text-left rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/40 disabled:opacity-45 transition-colors cursor-pointer"
+                        >
+                          {prompt}
+                        </button>
+                      ))}
                     </div>
+                  </div>
+                ) : (
+                  chatMessages.map((m, i) => (
+                    <div
+                      key={`${m.timestamp}-${i}`}
+                      className={`rounded-xl px-3 py-2.5 text-xs leading-relaxed ${
+                        m.role === 'user'
+                          ? 'bg-indigo-600 text-white ml-6'
+                          : 'bg-white border border-slate-200 text-slate-800 mr-2'
+                      }`}
+                    >
+                      <div className="whitespace-pre-wrap select-text">
+                        {m.content}
+                      </div>
+                      {m.model && (
+                        <div className="mt-1.5 text-[10px] text-slate-400">
+                          {m.provider} · {m.model}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+
+                {asking && (
+                  <div className="flex items-center gap-2 text-xs text-slate-500 px-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                    Analyzing transcript &amp; slides...
+                  </div>
+                )}
+
+                {chatError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    {chatError}
+                  </div>
+                )}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleAsk(input);
+                }}
+                className="border-t border-slate-200/90 bg-white p-3 space-y-2"
+              >
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    disabled={asking || (turns.length === 0 && slides.length === 0)}
+                    placeholder={
+                      turns.length === 0 && slides.length === 0
+                        ? 'Record, upload audio, or load a deck first...'
+                        : 'Ask about this discussion or slides...'
+                    }
+                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden disabled:bg-slate-50"
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      asking ||
+                      !input.trim() ||
+                      (turns.length === 0 && slides.length === 0)
+                    }
+                    className="rounded-lg bg-indigo-600 p-2 text-white hover:bg-indigo-700 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] text-slate-400 px-0.5">
+                  <span>
+                    Active model:{' '}
+                    <button
+                      type="button"
+                      onClick={onOpenSettingsProviders}
+                      className="font-semibold text-slate-600 hover:text-indigo-600 uppercase cursor-pointer"
+                    >
+                      {activeLlm === 'local-llm' ? 'Local AI' : activeLlm}
+                    </button>
+                  </span>
+                  {chatMessages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void onClearChat()}
+                      className="inline-flex items-center gap-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                    >
+                      <Trash2 className="h-2.5 w-2.5" />
+                      Clear chat
+                    </button>
                   )}
                 </div>
-              ))
-            )}
-
-            {asking && (
-              <div className="flex items-center gap-2 text-xs text-slate-500 px-2">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
-                Analyzing transcript &amp; slides...
-              </div>
-            )}
-
-            {error && (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-                {error}
-              </div>
-            )}
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleAsk(input);
-            }}
-            className="border-t border-slate-200 bg-white p-3"
-          >
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                disabled={asking || (turns.length === 0 && slides.length === 0)}
-                placeholder={
-                  turns.length === 0 && slides.length === 0
-                    ? 'Record, upload audio, or load a deck first...'
-                    : 'Ask about this discussion or slides...'
-                }
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-hidden disabled:bg-slate-50"
-              />
-              <button
-                type="submit"
-                disabled={
-                  asking || !input.trim() || (turns.length === 0 && slides.length === 0)
-                }
-                className="rounded-lg bg-indigo-600 p-2 text-white hover:bg-indigo-700 disabled:opacity-40"
-              >
-                <Send className="h-3.5 w-3.5" />
-              </button>
+              </form>
             </div>
-          </form>
+          )}
         </div>
       )}
 
+      {/* Tab 2: Slides & Reference Documents */}
       {activeTab === 'slides' && (
         <SlideDeckPanel
           meeting={meeting}
@@ -413,69 +478,98 @@ export function AiSidebar({
           onSetActiveSlide={onSetActiveSlide}
           onSetAutoFollow={onSetAutoFollow}
           onIngestFile={onIngestFile}
+          onDeleteDocument={onDeleteDocument}
           onRefreshMeeting={onRefreshMeeting}
         />
       )}
 
-      {activeTab === 'roster' && (
+      {/* Tab 3: People & Scientific Terms */}
+      {activeTab === 'people' && (
         <div className="flex-1 overflow-y-auto p-4 space-y-5">
-          {/* Quick Exact Subfolder Shortcuts */}
-          <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Open Exact Local Folders
-            </div>
-            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => void window.adboardApi.openMeetingFolder(meeting.id, 'audio')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-indigo-50 hover:border-indigo-200 hover:text-indigo-700"
-              >
-                <FolderOpen className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
-                Audio Files
-              </button>
-              <button
-                type="button"
-                onClick={() => void window.adboardApi.openMeetingFolder(meeting.id, 'deck')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-indigo-50 hover:border-indigo-200 hover:text-indigo-700"
-              >
-                <FolderOpen className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
-                Slides &amp; Glossary
-              </button>
-              <button
-                type="button"
-                onClick={() => void window.adboardApi.openMeetingFolder(meeting.id, 'outputs')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-indigo-50 hover:border-indigo-200 hover:text-indigo-700"
-              >
-                <FolderOpen className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
-                Exports
-              </button>
-              <button
-                type="button"
-                onClick={() => void window.adboardApi.openMeetingFolder(meeting.id, 'voiceprints')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-indigo-50 hover:border-indigo-200 hover:text-indigo-700"
-              >
-                <FolderOpen className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
-                Speaker Profiles
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-2">
+          {/* Editable Participant Roster */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                 Participants ({participants.length})
               </h4>
+              <button
+                type="button"
+                onClick={() =>
+                  showParticipantForm
+                    ? setShowParticipantForm(false)
+                    : openAddParticipant()
+                }
+                className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+              >
+                <Plus className="h-3 w-3" />
+                Add Person
+              </button>
             </div>
+
+            {showParticipantForm && (
+              <form
+                onSubmit={handleSaveParticipant}
+                className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 space-y-2"
+              >
+                <div className="text-[11px] font-semibold text-slate-800">
+                  {editingParticipantId ? 'Edit Participant' : 'Add Participant'}
+                </div>
+                <input
+                  type="text"
+                  value={pName}
+                  onChange={(e) => setPName(e.target.value)}
+                  placeholder="Full name (e.g. Sarah Chen, NP)"
+                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-hidden"
+                  autoFocus
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={pRole}
+                    onChange={(e) => setPRole(e.target.value as ParticipantRole)}
+                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px]"
+                  >
+                    <option value="kol">KOL (Key Opinion Leader)</option>
+                    <option value="client">Pharma Client</option>
+                    <option value="agency">Agency / Moderator</option>
+                    <option value="unknown">Other</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={pAffiliation}
+                    onChange={(e) => setPAffiliation(e.target.value)}
+                    placeholder="Institution / Title"
+                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px]"
+                  />
+                </div>
+                <div className="flex justify-end gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowParticipantForm(false)}
+                    className="rounded-md px-2.5 py-1 text-[11px] text-slate-600 hover:bg-slate-200/70"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingParticipant || !pName.trim()}
+                    className="rounded-md bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {savingParticipant ? 'Saving...' : 'Save'}
+                  </button>
+                </div>
+              </form>
+            )}
+
             {participants.length === 0 ? (
-              <p className="text-xs text-slate-500">
-                No participants assigned yet. Upload an AdBoard deck or click any speaker bubble (A, B...) in the transcript to name KOLs, clients, and moderators.
+              <p className="text-xs text-slate-500 leading-relaxed">
+                No participants added yet. Add KOLs, clients, and moderators here, upload a deck, or click any speaker bubble in the transcript.
               </p>
             ) : (
               <div className="space-y-1.5">
                 {participants.map((p) => (
                   <div
                     key={p.id}
-                    className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                    className="group flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <span
@@ -483,7 +577,9 @@ export function AiSidebar({
                         style={{ backgroundColor: p.color }}
                       />
                       <div className="min-w-0">
-                        <div className="font-medium text-slate-900 truncate">{p.name}</div>
+                        <div className="font-medium text-slate-900 truncate">
+                          {p.name}
+                        </div>
                         {p.affiliation && (
                           <div className="text-[10px] text-slate-500 truncate">
                             {p.affiliation}
@@ -500,6 +596,14 @@ export function AiSidebar({
                           {p.speakerLabel}
                         </span>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => openEditParticipant(p)}
+                        title="Edit participant"
+                        className="opacity-0 group-hover:opacity-100 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600 transition-opacity cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -507,84 +611,15 @@ export function AiSidebar({
             )}
           </div>
 
-          {/* 3-Layer Disambiguated Scientific Glossary */}
-          <GlossaryPanel
-            meeting={meeting}
-            glossary={glossary}
-            onUpsertTerm={onUpsertGlossaryTerm}
-            onDeleteTerm={onDeleteGlossaryTerm}
-            onRebuildGlossary={onRebuildGlossary}
-            onSaveToAgencyGlossary={onSaveToAgencyGlossary}
-          />
-
-          {/* Uploaded Decks & Reference Papers */}
-          <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
-              <FileText className="h-3.5 w-3.5" />
-              Uploaded Decks &amp; Docs ({documents.length})
-            </h4>
-            {documents.length === 0 ? (
-              <p className="text-xs text-slate-500">No deck or reference documents uploaded yet.</p>
-            ) : (
-              <div className="space-y-1.5">
-                {documents.map((doc) => (
-                  <div
-                    key={doc.id}
-                    className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px]"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void window.adboardApi.revealFileInFolder(doc.storedPath)}
-                      className="min-w-0 text-left hover:underline text-slate-800 truncate mr-2"
-                      title="Show file in Explorer / Finder"
-                    >
-                      <span className="font-medium">{doc.fileName}</span>
-                      <span className="ml-1.5 text-[10px] text-slate-400">
-                        • {doc.kind === 'deck' ? `${doc.pageCount} slides` : `${doc.pageCount} pages`}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void onDeleteDocument(doc.id)}
-                      title="Remove document"
-                      className="text-slate-300 hover:text-rose-600 shrink-0"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2 flex items-center gap-1.5">
-              <HardDrive className="h-3.5 w-3.5" />
-              Recorded Audio Files ({segments.length})
-            </h4>
-            {segments.length === 0 ? (
-              <p className="text-xs text-slate-500">No recorded audio files yet.</p>
-            ) : (
-              <div className="space-y-1.5">
-                {segments.map((seg) => (
-                  <button
-                    key={seg.id}
-                    type="button"
-                    onClick={() => void window.adboardApi.revealFileInFolder(seg.filePath)}
-                    title="Show this audio file in Explorer / Finder"
-                    className="w-full flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] hover:border-indigo-300 hover:bg-indigo-50/40 transition-colors cursor-pointer"
-                  >
-                    <span className="inline-flex items-center gap-1.5 font-mono text-slate-800">
-                      <FolderOpen className="h-3 w-3 text-indigo-600" />
-                      seg_{String(seg.segmentIndex).padStart(4, '0')}.wav
-                    </span>
-                    <span className="text-slate-500 tabular-nums">
-                      {formatDurationMs(seg.durationMs)} • {seg.status}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
+          <div className="border-t border-slate-200/80 pt-4">
+            <GlossaryPanel
+              meeting={meeting}
+              glossary={glossary}
+              onUpsertTerm={onUpsertGlossaryTerm}
+              onDeleteTerm={onDeleteGlossaryTerm}
+              onRebuildGlossary={onRebuildGlossary}
+              onSaveToAgencyGlossary={onSaveToAgencyGlossary}
+            />
           </div>
         </div>
       )}

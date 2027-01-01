@@ -2,7 +2,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { NetworkAuditEntry, PrivacySettings } from '../../shared/types';
+import type {
+  NetworkAuditEntry,
+  PrivacyHostCheckResult,
+  PrivacySettings
+} from '../../shared/types';
 import type { BootstrapStore } from '../config/bootstrap-store';
 import type { AppFetch } from '../providers/http-client';
 
@@ -88,8 +92,40 @@ export function isHostAllowed(
 
   return {
     allowed: false,
-    reason: `Blocked by IT Domain Allowlist: "${cleanHost}" is not in your approved domains list (Settings -> Privacy & Security).`
+    reason: `Blocked by IT Domain Allowlist: "${cleanHost}" is not in your approved domains list (Settings -> Privacy & Storage).`
   };
+}
+
+export function evaluateOutboundPolicy(
+  hosts: string[],
+  privacy?: Partial<PrivacySettings>
+): {
+  mode: 'permissive' | 'allowlist' | 'air-gapped';
+  results: PrivacyHostCheckResult[];
+} {
+  const patterns = (privacy?.allowedDomains ?? [])
+    .map(normalizeAllowedDomainPattern)
+    .filter(Boolean);
+  const mode: 'permissive' | 'allowlist' | 'air-gapped' =
+    !privacy?.strictDomainAllowlist
+      ? 'permissive'
+      : patterns.length === 0
+        ? 'air-gapped'
+        : 'allowlist';
+
+  const results: PrivacyHostCheckResult[] = hosts
+    .map((h) => normalizeHost(h))
+    .filter(Boolean)
+    .map((host) => {
+      const check = isHostAllowed(host, privacy);
+      return {
+        host,
+        allowed: check.allowed,
+        ...(check.reason ? { reason: check.reason } : {})
+      };
+    });
+
+  return { mode, results };
 }
 
 export function inferEndpointMeta(urlStr: string): {
@@ -369,8 +405,67 @@ export function createGuardedFetch(
       throw new Error(check.reason ?? `Outbound connection to ${inferred.host} blocked.`);
     }
 
+    const maxRedirects = 5;
+    let currentUrl = urlStr;
+    let currentInit: RequestInit | undefined = privacy?.strictDomainAllowlist
+      ? { ...(init ?? {}), redirect: 'manual' }
+      : init;
+    let currentInput: RequestInfo | URL = input;
+
     try {
-      const response = await baseFetch(input, init);
+      let response = await baseFetch(currentInput, currentInit);
+      let hops = 0;
+
+      while (
+        privacy?.strictDomainAllowlist &&
+        response.status >= 300 &&
+        response.status < 400
+      ) {
+        const location = response.headers.get('location');
+        if (!location) break;
+        hops += 1;
+        if (hops > maxRedirects) {
+          throw new Error(
+            `Exceeded maximum redirects (${maxRedirects}) under IT Domain Allowlist.`
+          );
+        }
+        const resolvedNext = new URL(location, currentUrl).toString();
+        const nextMeta = inferEndpointMeta(resolvedNext);
+        const hopCheck = isHostAllowed(nextMeta.host, privacy);
+        if (!hopCheck.allowed) {
+          logger?.record({
+            host: nextMeta.host,
+            protocol: nextMeta.protocol,
+            purpose: `${purpose}-redirect`,
+            provider: nextMeta.provider,
+            status: 'blocked',
+            bytesSent: 0,
+            redactionApplied,
+            error: hopCheck.reason
+          });
+          throw new Error(
+            hopCheck.reason ??
+              `Redirect to "${nextMeta.host}" blocked by IT Domain Allowlist.`
+          );
+        }
+
+        currentUrl = resolvedNext;
+        currentInput = resolvedNext;
+        if (
+          response.status === 303 ||
+          ((response.status === 301 || response.status === 302) &&
+            currentInit?.method?.toUpperCase() === 'POST')
+        ) {
+          currentInit = {
+            ...(currentInit ?? {}),
+            method: 'GET',
+            body: undefined,
+            redirect: 'manual'
+          };
+        }
+        response = await baseFetch(currentInput, currentInit);
+      }
+
       logger?.record({
         host: inferred.host,
         protocol: inferred.protocol,
@@ -383,16 +478,22 @@ export function createGuardedFetch(
       });
       return response;
     } catch (err) {
-      logger?.record({
-        host: inferred.host,
-        protocol: inferred.protocol,
-        purpose,
-        provider,
-        status: 'error',
-        bytesSent,
-        redactionApplied,
-        error: err instanceof Error ? err.message : String(err)
-      });
+      const msg = err instanceof Error ? err.message : String(err);
+      const alreadyBlocked =
+        msg.includes('Air-Gapped Local-Only Mode') ||
+        msg.includes('Blocked by IT Domain Allowlist');
+      if (!alreadyBlocked) {
+        logger?.record({
+          host: inferred.host,
+          protocol: inferred.protocol,
+          purpose,
+          provider,
+          status: 'error',
+          bytesSent,
+          redactionApplied,
+          error: msg
+        });
+      }
       throw err;
     }
   };

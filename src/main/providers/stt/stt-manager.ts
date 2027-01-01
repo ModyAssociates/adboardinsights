@@ -20,6 +20,10 @@ import {
   normalizeTranscriptWithGlossary,
   selectDeepgramBoostTerms
 } from '../../glossary/glossary-engine';
+import {
+  assertOutboundUrlAllowed,
+  isHostAllowed
+} from '../../security/network-guard';
 import type { WorkspaceManager } from '../../storage/workspace-manager';
 import type { OnnxSpeakerEmbedder, SpeakerEmbedder } from '../../voiceprint/onnx-embedder';
 import {
@@ -134,6 +138,41 @@ export class SttRecordingManager {
       matchThreshold: cfg.voiceprint?.matchThreshold ?? 0.56,
       autoEnrollFromLibrary: cfg.voiceprint?.autoEnrollFromLibrary ?? true
     });
+  }
+
+  enforcePrivacyPolicy(): boolean {
+    if (!this.liveSession || !this.activeMeetingId) return false;
+    const privacy = this.bootstrapStore.getConfig().privacy;
+    const check = isHostAllowed('api.deepgram.com', privacy);
+    if (check.allowed) return false;
+
+    const meetingId = this.activeMeetingId;
+    try {
+      assertOutboundUrlAllowed('wss://api.deepgram.com/v1/listen', {
+        provider: 'deepgram',
+        purpose: 'live-stt',
+        protocol: 'wss'
+      });
+    } catch {
+      // Expected: writes blocked event to network audit log
+    }
+
+    try {
+      this.liveSession.close();
+    } catch {
+      // Ignore close error
+    }
+    this.liveSession = null;
+
+    this.sendToRenderer(IPC_CHANNELS.EVENT_STT_STATUS, {
+      meetingId,
+      provider: 'local-only',
+      state: 'local-only',
+      message:
+        check.reason ??
+        'Live Deepgram stream disconnected by Privacy Policy (audio is still being saved locally).'
+    } satisfies SttStatusEvent);
+    return true;
   }
 
   private buildBoostTermsForMeeting(meetingId: string): string[] {

@@ -1,10 +1,10 @@
 export const SPEAKER_PALETTE = [
-  '#4F46E5', // Indigo
-  '#059669', // Emerald
+  '#0D9488', // Bio-Teal
+  '#2563EB', // Cobalt
   '#D97706', // Amber
   '#DC2626', // Crimson
   '#0284C7', // Sky Blue
-  '#9333EA', // Purple
+  '#059669', // Emerald
   '#DB2777', // Magenta
   '#0F766E', // Deep Teal
   '#EA580C', // Burnt Orange
@@ -12,6 +12,39 @@ export const SPEAKER_PALETTE = [
   '#65A30D', // Olive Green
   '#BE123C'  // Ruby
 ] as const;
+
+export function getSpeakerBadgeStyle(
+  hexColor: string,
+  isDark = false
+): {
+  bg: string;
+  border: string;
+  text: string;
+  dot: string;
+} {
+  const clean = /^#[0-9A-Fa-f]{6}$/.test(hexColor.trim())
+    ? hexColor.trim().toUpperCase()
+    : SPEAKER_PALETTE[0];
+  const r = parseInt(clean.slice(1, 3), 16);
+  const g = parseInt(clean.slice(3, 5), 16);
+  const b = parseInt(clean.slice(5, 7), 16);
+
+  if (isDark) {
+    return {
+      bg: `rgba(${r}, ${g}, ${b}, 0.2)`,
+      border: `rgba(${r}, ${g}, ${b}, 0.42)`,
+      text: '#F1F5F9',
+      dot: clean
+    };
+  }
+
+  return {
+    bg: `rgba(${r}, ${g}, ${b}, 0.1)`,
+    border: `rgba(${r}, ${g}, ${b}, 0.28)`,
+    text: '#0F172A',
+    dot: clean
+  };
+}
 
 /**
  * Converts a 0-based speaker index into an alphabetic label:

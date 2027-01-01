@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatBytes,
   formatDurationMs,
+  getSpeakerBadgeStyle,
   getSpeakerColor,
   pickDistinctSpeakerColor,
   slugifyMeetingFolder,
@@ -88,5 +89,27 @@ describe('format utilities', () => {
     expect(grouped[0].turnIds).toEqual(['1', '2']);
     expect(grouped[1].text).toBe('Good point.');
     expect(grouped[2].text).toBe('After a long pause.');
+  });
+
+  it('builds accessible light/dark speaker pill styles and falls back on malformed hex', () => {
+    const light = getSpeakerBadgeStyle('#2563eb', false);
+    expect(light).toEqual({
+      bg: 'rgba(37, 99, 235, 0.1)',
+      border: 'rgba(37, 99, 235, 0.28)',
+      text: '#0F172A',
+      dot: '#2563EB'
+    });
+
+    const dark = getSpeakerBadgeStyle('#2563EB', true);
+    expect(dark).toEqual({
+      bg: 'rgba(37, 99, 235, 0.2)',
+      border: 'rgba(37, 99, 235, 0.42)',
+      text: '#F1F5F9',
+      dot: '#2563EB'
+    });
+
+    const fallback = getSpeakerBadgeStyle('not-a-hex');
+    expect(fallback.dot).toBe('#0D9488');
+    expect(fallback.bg).toBe('rgba(13, 148, 136, 0.1)');
   });
 });

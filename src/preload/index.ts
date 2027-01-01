@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipc-channels';
 import type {
   ActiveSlideEvent,
+  AppThemeMode,
   AudioPurgeResult,
   BatchSttProviderId,
   BootstrapConfig,
@@ -156,6 +157,10 @@ export const adboardApi = {
     history: LlmChatMessage[];
     providerOverride?: LlmProviderId;
   }) => ipcRenderer.invoke(IPC_CHANNELS.LLM_ASK_TRANSCRIPT, payload),
+  listChatMessages: (meetingId: string): Promise<LlmChatMessage[]> =>
+    ipcRenderer.invoke(IPC_CHANNELS.LLM_LIST_CHAT, meetingId),
+  clearChatMessages: (meetingId: string): Promise<boolean> =>
+    ipcRenderer.invoke(IPC_CHANNELS.LLM_CLEAR_CHAT, meetingId),
 
   // Voiceprints & Audio Clip Playback
   getVoiceprintStatus: () => ipcRenderer.invoke(IPC_CHANNELS.VOICEPRINT_GET_STATUS),
@@ -274,6 +279,12 @@ export const adboardApi = {
   deleteBrandKit: (id: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.BRAND_KITS_DELETE, id),
   pickBrandKitLogo: () => ipcRenderer.invoke(IPC_CHANNELS.BRAND_KITS_PICK_LOGO),
+  extractBrandKitFromPptx: (payload?: {
+    filePath?: string;
+    meetingId?: string;
+  }) => ipcRenderer.invoke(IPC_CHANNELS.BRAND_KITS_EXTRACT_FROM_PPTX, payload ?? {}),
+  syncWindowTheme: (theme: AppThemeMode, isDark: boolean): Promise<boolean> =>
+    ipcRenderer.invoke(IPC_CHANNELS.WINDOW_SYNC_THEME, { theme, isDark }),
   getLicenseStatus: () => ipcRenderer.invoke(IPC_CHANNELS.LICENSE_GET_STATUS),
   activateLicense: (licenseKey: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.LICENSE_ACTIVATE, licenseKey),
@@ -296,6 +307,10 @@ export const adboardApi = {
     libraryDeleted: number;
     meetingVoiceprintsDeleted: number;
   }> => ipcRenderer.invoke(IPC_CHANNELS.PRIVACY_CLEAR_ALL_VOICEPRINTS),
+  testPrivacyPolicy: (
+    customHost?: string
+  ): Promise<import('../shared/types').PrivacyPolicyTestResult> =>
+    ipcRenderer.invoke(IPC_CHANNELS.PRIVACY_TEST_POLICY, { customHost }),
 
   getUpdateInfo: (): Promise<UpdateCheckResult> =>
     ipcRenderer.invoke(IPC_CHANNELS.UPDATES_GET_INFO),

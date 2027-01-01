@@ -66,6 +66,21 @@ export function App() {
     handleVoiceprintDownload
   ]);
 
+  const themeMode = config?.theme ?? 'light';
+  useEffect(() => {
+    if (!bootstrapped) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const isDark =
+        themeMode === 'dark' || (themeMode === 'system' && mq.matches);
+      document.documentElement.classList.toggle('dark', isDark);
+      void window.adboardApi.syncWindowTheme(themeMode, isDark).catch(() => {});
+    };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [bootstrapped, themeMode]);
+
   if (!bootstrapped || !config) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-slate-50 text-slate-600 gap-2 text-sm">

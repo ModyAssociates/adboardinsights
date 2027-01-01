@@ -5,6 +5,7 @@ import {
   app,
   dialog,
   ipcMain,
+  nativeTheme,
   shell,
   systemPreferences,
   type BrowserWindow
@@ -12,6 +13,7 @@ import {
 import { speakerIndexToLabel } from '../../shared/format';
 import { IPC_CHANNELS } from '../../shared/ipc-channels';
 import type {
+  AppThemeMode,
   AudioClipResult,
   BatchSttProviderId,
   BootstrapConfig,
@@ -50,6 +52,7 @@ import {
   rebuildMeetingGlossaryFromLocalData
 } from '../deck/deck-ingestion';
 import { buildBrandedPptxDeck } from '../deliverables/pptx-builder';
+import { extractBrandKitFromPptx } from '../deliverables/pptx-theme-extractor';
 import {
   exportExecutiveSummaryDocx,
   exportExecutiveSummaryMarkdown
@@ -62,10 +65,16 @@ import {
 } from '../glossary/glossary-engine';
 import type { LicenseManager } from '../licensing/license-manager';
 import { askAboutTranscript, testLlmProvider } from '../providers/llm/llm-router';
+import { getAppFetch } from '../providers/http-client';
 import { testDeepgramConnection, transcribeDeepgramBatch } from '../providers/stt/deepgram-stt';
 import { testOpenAiSttConnection, transcribeOpenAiBatch } from '../providers/stt/openai-stt';
 import type { SttRecordingManager } from '../providers/stt/stt-manager';
-import type { NetworkAuditLogger } from '../security/network-guard';
+import {
+  assertOutboundUrlAllowed,
+  evaluateOutboundPolicy,
+  runWithAuditContext,
+  type NetworkAuditLogger
+} from '../security/network-guard';
 import { exportSecurityArchitectureBrief } from '../security/security-brief';
 import {
   DEFAULT_UPDATES_PAGE_URL,
@@ -253,6 +262,9 @@ export function registerIpcHandlers(deps: HandlerDependencies): void {
   ipcMain.handle(IPC_CHANNELS.CONFIG_UPDATE, async (_e, patch: Partial<BootstrapConfig>) => {
     const updated = bootstrapStore.updateConfig(patch);
     sttManager.syncVoiceprintConfig(updated.voiceprint);
+    if (patch.privacy) {
+      sttManager.enforcePrivacyPolicy();
+    }
     if (patch.voiceprint?.enabled === true) {
       const active = sttManager.getState();
       if (active.state !== 'idle' && active.meetingId) {
@@ -987,7 +999,7 @@ export function registerIpcHandlers(deps: HandlerDependencies): void {
       const bundle = liveAgent.getMeetingBundle(meeting.id);
       const cfg = bootstrapStore.getConfig();
 
-      return askAboutTranscript({
+      const res = await askAboutTranscript({
         meeting,
         turns,
         participants,
@@ -1002,8 +1014,33 @@ export function registerIpcHandlers(deps: HandlerDependencies): void {
         talkTime: bundle.talkTime,
         providerOverride: payload.providerOverride
       });
+
+      const userTs = new Date().toISOString();
+      db.appendChatMessage(meeting.id, {
+        role: 'user',
+        content: payload.question.trim(),
+        timestamp: userTs
+      });
+      db.appendChatMessage(meeting.id, {
+        role: 'assistant',
+        content: res.reply,
+        timestamp: new Date(Date.parse(userTs) + 1).toISOString(),
+        provider: res.provider,
+        model: res.model
+      });
+
+      return res;
     }
   );
+
+  ipcMain.handle(IPC_CHANNELS.LLM_LIST_CHAT, (_e, meetingId: string) => {
+    return workspaceManager.getDb().listChatMessages(meetingId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.LLM_CLEAR_CHAT, (_e, meetingId: string) => {
+    workspaceManager.getDb().clearChatMessages(meetingId);
+    return true;
+  });
 
   // --- Phase 2: Local ONNX Voiceprints & Audio Clip Playback ---
   ipcMain.handle(IPC_CHANNELS.VOICEPRINT_GET_STATUS, () => {
@@ -1924,6 +1961,75 @@ export function registerIpcHandlers(deps: HandlerDependencies): void {
     return destPath;
   });
 
+  ipcMain.handle(
+    IPC_CHANNELS.BRAND_KITS_EXTRACT_FROM_PPTX,
+    async (_e, payload?: { filePath?: string; meetingId?: string }) => {
+      let targetPath = payload?.filePath?.trim() || '';
+      let fallbackName: string | undefined;
+      let clientName: string | undefined;
+
+      if (!targetPath && payload?.meetingId && workspaceManager.isInitialized()) {
+        const db = workspaceManager.getDb();
+        const meeting = db.getMeeting(payload.meetingId);
+        const docs = db.listMeetingDocuments(payload.meetingId);
+        const deckDoc =
+          docs.find((d) => d.kind === 'deck' && d.fileType === 'pptx') ??
+          docs.find((d) => d.fileType === 'pptx');
+        if (deckDoc && fs.existsSync(deckDoc.storedPath)) {
+          targetPath = deckDoc.storedPath;
+          clientName = meeting?.clientName || undefined;
+          fallbackName = meeting?.clientName || meeting?.title || undefined;
+        }
+      }
+
+      if (!targetPath) {
+        const win = getWindow();
+        const opts: Electron.OpenDialogOptions = {
+          title: 'Select PowerPoint Deck (.pptx) to Extract Brand Theme',
+          properties: ['openFile'],
+          filters: [{ name: 'PowerPoint Deck', extensions: ['pptx'] }]
+        };
+        const res = win
+          ? await dialog.showOpenDialog(win, opts)
+          : await dialog.showOpenDialog(opts);
+        if (res.canceled || res.filePaths.length === 0) {
+          return { canceled: true };
+        }
+        targetPath = res.filePaths[0];
+      }
+
+      const draft = await extractBrandKitFromPptx(targetPath, {
+        fallbackName,
+        clientName
+      });
+      return {
+        canceled: false,
+        draft,
+        sourceFileName: path.basename(targetPath)
+      };
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.WINDOW_SYNC_THEME,
+    (_e, payload: { theme: AppThemeMode; isDark: boolean }) => {
+      nativeTheme.themeSource = payload.theme;
+      const win = getWindow();
+      if (win && !win.isDestroyed() && process.platform === 'win32') {
+        try {
+          win.setTitleBarOverlay?.({
+            color: payload.isDark ? '#0F172A' : '#F1F5F9',
+            symbolColor: payload.isDark ? '#CBD5E1' : '#334155',
+            height: 34
+          });
+        } catch {
+          // Safe no-op on platforms/builds without titleBarOverlay
+        }
+      }
+      return true;
+    }
+  );
+
   ipcMain.handle(IPC_CHANNELS.LICENSE_GET_STATUS, () => {
     return licenseManager.getStatus();
   });
@@ -2013,10 +2119,72 @@ export function registerIpcHandlers(deps: HandlerDependencies): void {
     const db = workspaceManager.getDb();
     const res = db.clearAllVoiceprints();
     for (const m of db.listMeetings()) {
+      const mPaths = workspaceManager.getMeetingPaths(m);
+      if (fs.existsSync(mPaths.voiceprintsJson)) {
+        try {
+          fs.rmSync(mPaths.voiceprintsJson, { force: true });
+        } catch {
+          // Best-effort snapshot cleanup
+        }
+      }
       workspaceManager.writeMeetingSnapshot(m);
     }
     return res;
   });
+
+  ipcMain.handle(
+    IPC_CHANNELS.PRIVACY_TEST_POLICY,
+    async (_e, payload?: { customHost?: string }) => {
+      const privacy = bootstrapStore.getConfig().privacy;
+      const baseHosts = [
+        'api.openai.com',
+        'api.deepgram.com',
+        'api.anthropic.com',
+        'generativelanguage.googleapis.com',
+        '127.0.0.1'
+      ];
+      const customRaw = (payload?.customHost ?? '')
+        .trim()
+        .replace(/^[a-z]+:\/\//i, '')
+        .split('/')[0]
+        ?.split(':')[0]
+        ?.trim();
+      if (customRaw && !baseHosts.includes(customRaw.toLowerCase())) {
+        baseHosts.unshift(customRaw);
+      }
+
+      const evaluated = evaluateOutboundPolicy(baseHosts, privacy);
+
+      if (privacy?.strictDomainAllowlist) {
+        const blockedCandidate =
+          evaluated.results.find((r) => !r.allowed)?.host ?? 'unapproved-test.invalid';
+        await runWithAuditContext(
+          {
+            provider: 'policy-test',
+            purpose: 'policy-self-test',
+            redactionApplied: Boolean(privacy.redactPiiBeforeLlm)
+          },
+          () => getAppFetch()(`https://${blockedCandidate}/`).catch(() => undefined)
+        );
+      } else {
+        const target = customRaw || 'api.openai.com';
+        networkAuditLogger.record({
+          host: target.toLowerCase(),
+          protocol: 'https',
+          purpose: 'policy-self-test',
+          provider: 'policy-test',
+          status: 'allowed',
+          bytesSent: 0,
+          redactionApplied: Boolean(privacy?.redactPiiBeforeLlm)
+        });
+      }
+
+      return {
+        ...evaluated,
+        auditEntries: networkAuditLogger.list(200)
+      };
+    }
+  );
 
   ipcMain.handle(IPC_CHANNELS.UPDATES_GET_INFO, () => {
     return getLocalUpdateInfo(app.getVersion());
@@ -2040,6 +2208,12 @@ export function registerIpcHandlers(deps: HandlerDependencies): void {
       if (parsed.protocol !== 'https:') {
         throw new Error('Only HTTPS update links may be opened.');
       }
+      assertOutboundUrlAllowed(parsed.toString(), {
+        provider: 'updates',
+        purpose: 'open-updates-page',
+        protocol: 'https',
+        recordIfAllowed: true
+      });
       await shell.openExternal(parsed.toString());
       return true;
     }

@@ -50,6 +50,8 @@ export const IPC_CHANNELS = {
   TRANSCRIPT_EXPORT: 'transcript:export',
 
   LLM_ASK_TRANSCRIPT: 'llm:askTranscript',
+  LLM_LIST_CHAT: 'llm:listChat',
+  LLM_CLEAR_CHAT: 'llm:clearChat',
 
   VOICEPRINT_GET_STATUS: 'voiceprint:getStatus',
   VOICEPRINT_DOWNLOAD_MODEL: 'voiceprint:downloadModel',
@@ -101,6 +103,8 @@ export const IPC_CHANNELS = {
   BRAND_KITS_UPSERT: 'brandKits:upsert',
   BRAND_KITS_DELETE: 'brandKits:delete',
   BRAND_KITS_PICK_LOGO: 'brandKits:pickLogo',
+  BRAND_KITS_EXTRACT_FROM_PPTX: 'brandKits:extractFromPptx',
+  WINDOW_SYNC_THEME: 'window:syncTheme',
   LICENSE_GET_STATUS: 'license:getStatus',
   LICENSE_ACTIVATE: 'license:activate',
   LICENSE_CLEAR: 'license:clear',
@@ -112,6 +116,7 @@ export const IPC_CHANNELS = {
   PRIVACY_PURGE_MEETING_AUDIO: 'privacy:purgeMeetingAudio',
   PRIVACY_GET_MEETING_AUDIO_STATS: 'privacy:getMeetingAudioStats',
   PRIVACY_CLEAR_ALL_VOICEPRINTS: 'privacy:clearAllVoiceprints',
+  PRIVACY_TEST_POLICY: 'privacy:testPolicy',
   UPDATES_GET_INFO: 'updates:getInfo',
   UPDATES_CHECK: 'updates:check',
   UPDATES_OPEN_PAGE: 'updates:openPage',

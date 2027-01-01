@@ -242,11 +242,14 @@ export async function testDeepgramConnection(
       error: detail || message
     };
   } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const blockedByPolicy =
+      errMsg.includes('Air-Gapped') || errMsg.includes('Blocked by IT Domain Allowlist');
     return {
       ok: false,
       latencyMs: Date.now() - started,
-      message: 'Unable to reach Deepgram API.',
-      error: err instanceof Error ? err.message : String(err)
+      message: blockedByPolicy ? errMsg : 'Unable to reach Deepgram API.',
+      error: errMsg
     };
   }
 }

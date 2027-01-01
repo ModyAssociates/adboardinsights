@@ -1,5 +1,6 @@
 import type {
   ActiveSlideEvent,
+  AppThemeMode,
   AudioClipResult,
   AudioPurgeResult,
   AudioSegment,
@@ -31,6 +32,7 @@ import type {
   NetworkAuditEntry,
   Participant,
   ParticipantRole,
+  PrivacyPolicyTestResult,
   ProviderKeyStatus,
   ProviderTestResult,
   RecordingStatsEvent,
@@ -150,6 +152,8 @@ export interface AdboardBridgeApi {
     history: LlmChatMessage[];
     providerOverride?: LlmProviderId;
   }): Promise<LlmAskResult>;
+  listChatMessages(meetingId: string): Promise<LlmChatMessage[]>;
+  clearChatMessages(meetingId: string): Promise<boolean>;
 
   getVoiceprintStatus(): Promise<VoiceprintModelStatus>;
   downloadVoiceprintModel(): Promise<VoiceprintModelStatus>;
@@ -288,6 +292,15 @@ export interface AdboardBridgeApi {
   upsertBrandKit(input: UpsertBrandKitInput): Promise<BrandKit[]>;
   deleteBrandKit(id: string): Promise<BrandKit[]>;
   pickBrandKitLogo(): Promise<string | null>;
+  extractBrandKitFromPptx(payload?: {
+    filePath?: string;
+    meetingId?: string;
+  }): Promise<{
+    canceled: boolean;
+    draft?: UpsertBrandKitInput;
+    sourceFileName?: string;
+  }>;
+  syncWindowTheme(theme: AppThemeMode, isDark: boolean): Promise<boolean>;
   getLicenseStatus(): Promise<LicenseStatus>;
   activateLicense(licenseKey: string): Promise<LicenseStatus>;
   clearLicense(): Promise<LicenseStatus>;
@@ -303,6 +316,7 @@ export interface AdboardBridgeApi {
     libraryDeleted: number;
     meetingVoiceprintsDeleted: number;
   }>;
+  testPrivacyPolicy(customHost?: string): Promise<PrivacyPolicyTestResult>;
 
   getUpdateInfo(): Promise<UpdateCheckResult>;
   checkForUpdates(manifestUrl?: string): Promise<UpdateCheckResult>;

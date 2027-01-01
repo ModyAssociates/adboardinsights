@@ -3,33 +3,45 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024' fill='none'%3E%3Crect x='32' y='32' width='960' height='960' rx='224' fill='%230F172A'/%3E%3Cpath d='M672 286 A276 276 0 1 0 672 738' stroke='%23F8FAFC' stroke-width='76' stroke-linecap='round'/%3E%3Cpath d='M642 382 A168 168 0 0 1 642 642' stroke='%235EEAD4' stroke-width='64' stroke-linecap='round'/%3E%3Cpath d='M744 304 A284 284 0 0 1 744 720' stroke='%2314B8A6' stroke-width='64' stroke-linecap='round'/%3E%3Ccircle cx='492' cy='512' r='82' fill='%2314B8A6'/%3E%3C/svg%3E"
+    />
     <title>AdBoard Insights — What's New &amp; Annual Updates Pass</title>
     <style>
       :root {
-        --bg: #f8fafc;
+        --bg: #f8fafb;
         --card: #ffffff;
         --ink: #0f172a;
         --muted: #475569;
         --border: #e2e8f0;
-        --primary: #312e81;
-        --accent: #4f46e5;
-        --emerald-bg: #ecfdf5;
-        --emerald-ink: #047857;
+        --primary: #0f172a;
+        --accent: #0d9488;
+        --accent-ink: #0f766e;
+        --emerald-bg: #f0fdfa;
+        --emerald-ink: #0f766e;
       }
       * {
         box-sizing: border-box;
       }
       body {
         margin: 0;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
         background: var(--bg);
         color: var(--ink);
         line-height: 1.55;
       }
       .hero {
-        background: linear-gradient(135deg, #0f172a 0%, #312e81 100%);
+        background: linear-gradient(135deg, #090f1d 0%, #0f172a 60%, #115e59 100%);
         color: #ffffff;
         padding: 56px 24px 48px;
+      }
+      .brand-row {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 16px;
       }
       .container {
         max-width: 960px;
@@ -39,14 +51,16 @@
         display: inline-block;
         padding: 4px 12px;
         border-radius: 999px;
-        background: rgba(255, 255, 255, 0.14);
+        background: rgba(20, 184, 166, 0.18);
+        border: 1px solid rgba(94, 234, 212, 0.35);
+        color: #99f6e4;
         font-size: 12px;
         font-weight: 600;
         letter-spacing: 0.04em;
         text-transform: uppercase;
       }
       h1 {
-        margin: 14px 0 10px;
+        margin: 10px 0 10px;
         font-size: 36px;
         line-height: 1.15;
       }
@@ -70,11 +84,11 @@
         text-decoration: none;
       }
       .btn-primary {
-        background: #ffffff;
-        color: var(--primary);
+        background: var(--accent);
+        color: #ffffff;
       }
       .btn-secondary {
-        border: 1px solid rgba(255, 255, 255, 0.35);
+        border: 1px solid rgba(255, 255, 255, 0.3);
         color: #ffffff;
       }
       main {
@@ -119,6 +133,7 @@
       .ver-pill {
         display: inline-block;
         background: var(--emerald-bg);
+        border: 1px solid #99f6e4;
         color: var(--emerald-ink);
         font-size: 12px;
         font-weight: 700;
@@ -126,15 +141,15 @@
         border-radius: 999px;
       }
       .why-box {
-        background: #eef2ff;
-        border: 1px solid #c7d2fe;
+        background: #f0fdfa;
+        border: 1px solid #99f6e4;
         border-radius: 12px;
         padding: 14px 18px;
         margin: 16px 0;
       }
       .why-box h4 {
         margin: 0 0 6px;
-        color: var(--primary);
+        color: var(--accent-ink);
         font-size: 13px;
         text-transform: uppercase;
         letter-spacing: 0.04em;
@@ -160,7 +175,16 @@
   <body>
     <header class="hero">
       <div class="container">
-        <span class="badge">Perpetual License + Optional Annual Updates Pass</span>
+        <div class="brand-row">
+          <svg width="32" height="32" viewBox="0 0 1024 1024" fill="none" aria-hidden="true">
+            <rect x="32" y="32" width="960" height="960" rx="224" fill="#0F172A" stroke="#334155" stroke-width="24" />
+            <path d="M672 286 A276 276 0 1 0 672 738" stroke="#F8FAFC" stroke-width="68" stroke-linecap="round" />
+            <path d="M642 382 A168 168 0 0 1 642 642" stroke="#5EEAD4" stroke-width="58" stroke-linecap="round" />
+            <path d="M744 304 A284 284 0 0 1 744 720" stroke="#14B8A6" stroke-width="58" stroke-linecap="round" />
+            <circle cx="492" cy="512" r="76" fill="#14B8A6" />
+          </svg>
+          <span class="badge">Perpetual License + Optional Annual Updates Pass</span>
+        </div>
         <h1>What's New in AdBoard Insights</h1>
         <p class="subtitle">
           Built for pharma &amp; life sciences agencies covering advisory boards, congresses, and KOL interviews. Own your current version forever—renew annually only when new AI models, deliverables, and ontologies pay for themselves on your next engagement.

@@ -1,8 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDownToLine, Check, Mic, Search, Sparkles, Star, X } from 'lucide-react';
+import {
+  ArrowDownToLine,
+  Check,
+  Mic,
+  Presentation,
+  Search,
+  Sparkles,
+  Star,
+  X
+} from 'lucide-react';
 import {
   formatDurationMs,
+  getSpeakerBadgeStyle,
   getSpeakerColor,
   pickDistinctSpeakerColor
 } from '../../../shared/format';
@@ -10,6 +20,7 @@ import { groupConsecutiveTurns } from '../../../shared/transcript-utils';
 import type {
   InterimTranscriptEvent,
   IntroSuggestionEvent,
+  MeetingSlide,
   MeetingVoiceprint,
   Participant,
   ParticipantRole,
@@ -20,6 +31,7 @@ import { SpeakerPopover } from './SpeakerPopover';
 interface TranscriptFeedProps {
   turns: TranscriptTurn[];
   participants: Participant[];
+  slides: MeetingSlide[];
   meetingVoiceprints: MeetingVoiceprint[];
   introSuggestions: IntroSuggestionEvent[];
   interimEvent: InterimTranscriptEvent | null;
@@ -27,6 +39,7 @@ interface TranscriptFeedProps {
   bookmarkedOnly: boolean;
   autoScroll: boolean;
   isRecording: boolean;
+  hasFloatingDock?: boolean;
   onSearchChange: (q: string) => void;
   onToggleBookmarkedOnly: () => void;
   onToggleAutoScroll: () => void;
@@ -56,6 +69,7 @@ interface TranscriptFeedProps {
 export function TranscriptFeed({
   turns,
   participants,
+  slides,
   meetingVoiceprints,
   introSuggestions,
   interimEvent,
@@ -63,6 +77,7 @@ export function TranscriptFeed({
   bookmarkedOnly,
   autoScroll,
   isRecording,
+  hasFloatingDock = false,
   onSearchChange,
   onToggleBookmarkedOnly,
   onToggleAutoScroll,
@@ -76,7 +91,32 @@ export function TranscriptFeed({
   onJumpToSlide
 }: TranscriptFeedProps) {
   const parentRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [editingTurn, setEditingTurn] = useState<TranscriptTurn | null>(null);
+  const [isDark, setIsDark] = useState(() =>
+    document.documentElement.classList.contains('dark')
+  );
+
+  useEffect(() => {
+    const syncDark = () =>
+      setIsDark(document.documentElement.classList.contains('dark'));
+    syncDark();
+    const observer = new MutationObserver(syncDark);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class']
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const onFocusSearch = () => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    };
+    window.addEventListener('adboard:focus-search', onFocusSearch);
+    return () => window.removeEventListener('adboard:focus-search', onFocusSearch);
+  }, []);
 
   const visibleTurns = useMemo(() => {
     if (!bookmarkedOnly) return turns;
@@ -84,6 +124,14 @@ export function TranscriptFeed({
   }, [turns, bookmarkedOnly]);
 
   const blocks = useMemo(() => groupConsecutiveTurns(visibleTurns), [visibleTurns]);
+
+  const slideTitleByNumber = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const s of slides) {
+      map.set(s.slideNumber, s.title);
+    }
+    return map;
+  }, [slides]);
 
   const allLabels = useMemo(() => {
     const set = new Set<string>();
@@ -101,9 +149,10 @@ export function TranscriptFeed({
     const used = new Set<string>();
 
     for (const p of participants) {
-      const candidate = p.color && !used.has(p.color.toUpperCase())
-        ? p.color
-        : pickDistinctSpeakerColor(used, p.speakerLabel ?? p.name);
+      const candidate =
+        p.color && !used.has(p.color.toUpperCase())
+          ? p.color
+          : pickDistinctSpeakerColor(used, p.speakerLabel ?? p.name);
       used.add(candidate.toUpperCase());
       byParticipantId.set(p.id, candidate);
       if (p.speakerLabel) {
@@ -133,7 +182,8 @@ export function TranscriptFeed({
   const virtualizer = useVirtualizer({
     count: blocks.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 96,
+    estimateSize: () => 104,
+    paddingEnd: hasFloatingDock ? 104 : 24,
     overscan: 12
   });
 
@@ -141,20 +191,27 @@ export function TranscriptFeed({
     if (autoScroll && blocks.length > 0) {
       virtualizer.scrollToIndex(blocks.length - 1, { align: 'end' });
     }
-  }, [autoScroll, blocks.length, blocks[blocks.length - 1]?.text.length, interimEvent?.text, virtualizer]);
+  }, [
+    autoScroll,
+    blocks.length,
+    blocks[blocks.length - 1]?.text.length,
+    interimEvent?.text,
+    virtualizer
+  ]);
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-white">
-      {/* Search & Filter Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 bg-slate-50/70">
+      {/* Compact Search & Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 px-5 py-2.5 bg-white">
         <div className="relative flex-1 min-w-[200px] max-w-md">
           <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
+            ref={searchInputRef}
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search transcript or speaker name..."
-            className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-8 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-hidden"
+            className="w-full rounded-lg border border-slate-200 bg-slate-50/80 pl-8 pr-8 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-indigo-400 focus:outline-hidden"
           />
           {searchQuery && (
             <button
@@ -168,30 +225,34 @@ export function TranscriptFeed({
         </div>
 
         <div className="flex items-center gap-2 text-xs">
-          <span className="text-slate-500 tabular-nums">
+          <span className="text-[11px] text-slate-500 tabular-nums mr-1">
             {blocks.length} {blocks.length === 1 ? 'paragraph' : 'paragraphs'}
           </span>
 
           <button
             type="button"
             onClick={onToggleBookmarkedOnly}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-medium transition-colors cursor-pointer ${
               bookmarkedOnly
                 ? 'border-amber-300 bg-amber-50 text-amber-800'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
             }`}
           >
-            <Star className={`h-3.5 w-3.5 ${bookmarkedOnly ? 'fill-amber-400 text-amber-500' : ''}`} />
+            <Star
+              className={`h-3.5 w-3.5 ${
+                bookmarkedOnly ? 'fill-amber-400 text-amber-500' : ''
+              }`}
+            />
             Key Moments
           </button>
 
           <button
             type="button"
             onClick={onToggleAutoScroll}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-medium transition-colors cursor-pointer ${
               autoScroll
-                ? 'border-indigo-300 bg-indigo-50 text-indigo-700'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
             }`}
           >
             <ArrowDownToLine className="h-3.5 w-3.5" />
@@ -200,8 +261,8 @@ export function TranscriptFeed({
         </div>
       </div>
 
-      {/* Virtualized Transcript List */}
-      <div ref={parentRef} className="flex-1 overflow-y-auto px-5 py-4 select-text">
+      {/* Editorial Transcript Stream */}
+      <div ref={parentRef} className="flex-1 overflow-y-auto px-6 py-4 select-text">
         {blocks.length === 0 && !interimEvent ? (
           <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto py-12">
             <div className="h-12 w-12 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 mb-3">
@@ -217,7 +278,7 @@ export function TranscriptFeed({
             <p className="mt-1.5 text-xs text-slate-500 leading-relaxed">
               {searchQuery
                 ? 'Try another drug name, clinical term, or KOL name.'
-                : 'Click Record above to stream live speech-to-text here. Click any speaker bubble (A, B, C...) at any time to label KOLs, pharma clients, and agency moderators.'}
+                : 'Click Record Live below to stream speech-to-text here. Click any speaker bubble (A, B, C...) at any time to label KOLs, pharma clients, and agency moderators.'}
             </p>
           </div>
         ) : (
@@ -230,12 +291,24 @@ export function TranscriptFeed({
           >
             {virtualizer.getVirtualItems().map((vRow) => {
               const block = blocks[vRow.index];
+              const prevBlock = vRow.index > 0 ? blocks[vRow.index - 1] : null;
+              const currentSlideNum = block.primaryTurn.slideNumber;
+              const showSlideDivider =
+                currentSlideNum != null &&
+                (vRow.index === 0 ||
+                  prevBlock?.primaryTurn.slideNumber !== currentSlideNum);
+              const slideTitle =
+                currentSlideNum != null
+                  ? slideTitleByNumber.get(currentSlideNum)
+                  : undefined;
+
               const pillColor =
                 (block.participantId
                   ? resolvedSpeakerColors.byParticipantId.get(block.participantId)
                   : undefined) ??
                 resolvedSpeakerColors.byLabel.get(block.speakerLabel) ??
                 getSpeakerColor(block.speakerLabel);
+              const badgeStyle = getSpeakerBadgeStyle(pillColor, isDark);
               const displaySpeaker = block.participantName
                 ? block.participantName
                 : `Speaker ${block.speakerLabel}`;
@@ -264,104 +337,128 @@ export function TranscriptFeed({
                     width: '100%',
                     transform: `translateY(${vRow.start}px)`
                   }}
-                  className="pb-3"
                 >
-                  <div
-                    className={`group rounded-xl border px-4 py-3 transition-colors ${
-                      block.isBookmarked
-                        ? 'border-amber-200 bg-amber-50/35'
-                        : 'border-slate-200/80 bg-white hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <div className="flex items-center gap-2 min-w-0">
+                  <div className="max-w-3xl mx-auto">
+                    {showSlideDivider && currentSlideNum != null && (
+                      <div className="flex items-center gap-3 pt-3 pb-2">
+                        <div className="h-px flex-1 bg-slate-200/80" />
                         <button
                           type="button"
-                          onClick={() => setEditingTurn(block.primaryTurn)}
-                          title="Click to assign or rename speaker"
-                          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold text-white shadow-xs hover:opacity-90 transition-opacity cursor-pointer"
-                          style={{ backgroundColor: pillColor }}
+                          onClick={() => onJumpToSlide?.(currentSlideNum)}
+                          title={`Open Slide ${currentSlideNum}`}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 hover:bg-indigo-50 border border-slate-200/90 hover:border-indigo-200 px-3 py-0.5 text-[11px] font-medium text-slate-600 hover:text-indigo-700 transition-colors cursor-pointer max-w-md"
                         >
-                          <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-white/25 text-[10px] font-bold">
-                            {block.speakerLabel}
+                          <Presentation className="h-3 w-3 text-indigo-600 shrink-0" />
+                          <span className="truncate">
+                            Slide {currentSlideNum}
+                            {slideTitle ? ` · ${slideTitle}` : ''}
                           </span>
-                          <span className="truncate max-w-[200px]">{displaySpeaker}</span>
                         </button>
+                        <div className="h-px flex-1 bg-slate-200/80" />
+                      </div>
+                    )}
 
-                        {block.participantRole && block.participantRole !== 'unknown' && (
-                          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
-                            {block.participantRole}
-                          </span>
-                        )}
-
-                        <span className="text-[11px] text-slate-400 tabular-nums">
-                          {formatDurationMs(block.startMs)}
-                        </span>
-
-                        {block.primaryTurn.slideNumber != null && (
+                    <div
+                      className={`group rounded-xl px-4 py-3.5 transition-colors border-b border-slate-100 ${
+                        block.isBookmarked
+                          ? 'border-l-2 border-l-amber-400 bg-amber-50/45 hover:bg-amber-50/70'
+                          : 'hover:bg-slate-50/85'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
                           <button
                             type="button"
-                            onClick={() =>
-                              onJumpToSlide?.(block.primaryTurn.slideNumber!)
-                            }
-                            title={`Jump to Slide ${block.primaryTurn.slideNumber}`}
-                            className="rounded-md bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 hover:bg-indigo-100 tabular-nums"
+                            onClick={() => setEditingTurn(block.primaryTurn)}
+                            title="Click to assign or rename speaker"
+                            className="inline-flex items-center gap-1.5 rounded-full border pl-1 pr-2.5 py-0.5 text-xs font-semibold hover:opacity-85 transition-opacity cursor-pointer"
+                            style={{
+                              backgroundColor: badgeStyle.bg,
+                              borderColor: badgeStyle.border,
+                              color: badgeStyle.text
+                            }}
                           >
-                            Slide {block.primaryTurn.slideNumber}
+                            <span
+                              className="inline-flex h-4.5 w-4.5 items-center justify-center rounded-full text-[10px] font-bold text-white shrink-0"
+                              style={{ backgroundColor: badgeStyle.dot }}
+                            >
+                              {block.speakerLabel}
+                            </span>
+                            <span className="truncate max-w-[200px]">
+                              {displaySpeaker}
+                            </span>
                           </button>
-                        )}
 
-                        {(() => {
-                          const suggestion =
-                            !block.participantId
+                          {block.participantRole &&
+                            block.participantRole !== 'unknown' && (
+                              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                                {block.participantRole}
+                              </span>
+                            )}
+
+                          <span className="text-[11px] text-slate-400 tabular-nums">
+                            {formatDurationMs(block.startMs)}
+                          </span>
+
+                          {(() => {
+                            const suggestion = !block.participantId
                               ? introSuggestions.find(
                                   (s) => s.speakerLabel === block.speakerLabel
                                 )
                               : undefined;
-                          if (!suggestion) return null;
-                          return (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-800">
-                              <Sparkles className="h-3 w-3 text-indigo-600" />
-                              Is this {suggestion.suggestedName}?
-                              <button
-                                type="button"
-                                onClick={() => void onConfirmIntro(suggestion)}
-                                className="ml-0.5 rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-indigo-700 inline-flex items-center gap-0.5"
-                              >
-                                <Check className="h-2.5 w-2.5" />
-                                Yes, label
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDismissIntro(suggestion.speakerLabel)}
-                                className="text-indigo-500 hover:text-indigo-900 px-0.5 font-semibold"
-                              >
-                                ×
-                              </button>
-                            </span>
-                          );
-                        })()}
+                            if (!suggestion) return null;
+                            return (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-800">
+                                <Sparkles className="h-3 w-3 text-indigo-600" />
+                                Is this {suggestion.suggestedName}?
+                                <button
+                                  type="button"
+                                  onClick={() => void onConfirmIntro(suggestion)}
+                                  className="ml-0.5 rounded bg-indigo-600 px-1.5 py-0.5 text-[11px] font-semibold text-white hover:bg-indigo-700 inline-flex items-center gap-0.5"
+                                >
+                                  <Check className="h-2.5 w-2.5" />
+                                  Yes, label
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onDismissIntro(suggestion.speakerLabel)
+                                  }
+                                  className="text-indigo-600 hover:text-indigo-900 px-0.5 font-semibold"
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            );
+                          })()}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleBlockBookmark()}
+                          title={
+                            block.isBookmarked
+                              ? 'Remove bookmark'
+                              : 'Bookmark key moment'
+                          }
+                          className={`rounded-md p-1 transition-colors cursor-pointer ${
+                            block.isBookmarked
+                              ? 'text-amber-500 hover:bg-amber-100'
+                              : 'text-slate-300 opacity-0 group-hover:opacity-100 hover:bg-slate-100 hover:text-amber-500'
+                          }`}
+                        >
+                          <Star
+                            className={`h-4 w-4 ${
+                              block.isBookmarked ? 'fill-amber-400' : ''
+                            }`}
+                          />
+                        </button>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleBlockBookmark()}
-                        title={block.isBookmarked ? 'Remove bookmark' : 'Bookmark key insight'}
-                        className={`rounded-md p-1 transition-colors ${
-                          block.isBookmarked
-                            ? 'text-amber-500 hover:bg-amber-100'
-                            : 'text-slate-300 opacity-0 group-hover:opacity-100 hover:bg-slate-100 hover:text-amber-500'
-                        }`}
-                      >
-                        <Star
-                          className={`h-4 w-4 ${block.isBookmarked ? 'fill-amber-400' : ''}`}
-                        />
-                      </button>
+                      <p className="text-[14.5px] leading-[1.68] text-slate-800 whitespace-pre-wrap">
+                        {block.text}
+                      </p>
                     </div>
-
-                    <p className="text-sm leading-relaxed text-slate-800 whitespace-pre-wrap">
-                      {block.text}
-                    </p>
                   </div>
                 </div>
               );
@@ -372,15 +469,21 @@ export function TranscriptFeed({
 
       {/* Live Interim Streaming Bar */}
       {interimEvent && (
-        <div className="border-t border-indigo-200 bg-indigo-50/70 px-5 py-3">
-          <div className="flex items-center gap-2 text-xs text-indigo-700 font-medium mb-1">
-            <span className="h-2 w-2 rounded-full bg-indigo-600 animate-pulse" />
-            <span>Live Speaker {interimEvent.speakerLabel}</span>
-            <span className="text-indigo-400 tabular-nums">
-              {formatDurationMs(interimEvent.startMs)}
-            </span>
+        <div
+          className={`border-t border-indigo-200/80 bg-indigo-50/75 px-6 py-2.5 ${
+            hasFloatingDock ? 'pb-20' : ''
+          }`}
+        >
+          <div className="max-w-3xl mx-auto">
+            <div className="flex items-center gap-2 text-xs text-indigo-700 font-medium mb-1">
+              <span className="h-2 w-2 rounded-full bg-indigo-600 animate-pulse" />
+              <span>Live Speaker {interimEvent.speakerLabel}</span>
+              <span className="text-indigo-500 tabular-nums">
+                {formatDurationMs(interimEvent.startMs)}
+              </span>
+            </div>
+            <p className="text-sm text-slate-700 italic">{interimEvent.text}</p>
           </div>
-          <p className="text-sm text-slate-700 italic">{interimEvent.text}</p>
         </div>
       )}
 

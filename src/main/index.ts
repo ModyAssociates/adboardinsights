@@ -7,10 +7,13 @@ import {
   app,
   BrowserWindow,
   desktopCapturer,
+  Menu,
+  nativeTheme,
   safeStorage,
   session
 } from 'electron';
 import PptxGenJS from 'pptxgenjs';
+import type { AppThemeMode } from '../shared/types';
 import { LiveAgentEngine } from './agent/live-agent';
 import { computeTalkTimeMetrics } from './agent/talk-time';
 import { SegmentRecorder } from './audio/segment-recorder';
@@ -24,6 +27,7 @@ import { SttRecordingManager } from './providers/stt/stt-manager';
 import {
   NetworkAuditLogger,
   configureGlobalNetworkGuard,
+  inferEndpointMeta,
   isHostAllowed
 } from './security/network-guard';
 import { createLlmPrivacyContext } from './security/redaction';
@@ -55,15 +59,72 @@ function resolvePreloadPath(): string {
   return candidates[0];
 }
 
-function createMainWindow(showWindow = true): BrowserWindow {
+function resolveAppIconPath(): string | undefined {
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          path.join(mainDir, '../../build/icon.ico'),
+          path.join(process.resourcesPath ?? '', 'icon.ico'),
+          path.join(mainDir, '../../build/icon.png')
+        ]
+      : [
+          path.join(mainDir, '../../build/icon.png'),
+          path.join(process.resourcesPath ?? '', 'icon.png')
+        ];
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+function configureApplicationMenu(): void {
+  if (process.platform === 'darwin') {
+    const template: Electron.MenuItemConstructorOptions[] = [
+      { role: 'appMenu' },
+      { role: 'editMenu' },
+      { role: 'windowMenu' }
+    ];
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  } else {
+    Menu.setApplicationMenu(null);
+  }
+}
+
+function createMainWindow(
+  showWindow = true,
+  initialTheme: AppThemeMode = 'light'
+): BrowserWindow {
+  const initialDark =
+    initialTheme === 'dark' ||
+    (initialTheme === 'system' && nativeTheme.shouldUseDarkColors);
+
   const win = new BrowserWindow({
     width: 1440,
     height: 920,
     minWidth: 1120,
     minHeight: 720,
     show: showWindow,
+    autoHideMenuBar: true,
+    icon: resolveAppIconPath(),
     title: 'AdBoard Insights',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: initialDark ? '#0B1120' : '#F8FAFB',
+    ...(process.platform === 'darwin'
+      ? {
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 14, y: 10 }
+        }
+      : process.platform === 'win32'
+        ? {
+            titleBarStyle: 'hidden' as const,
+            titleBarOverlay: {
+              color: initialDark ? '#0F172A' : '#F1F5F9',
+              symbolColor: initialDark ? '#CBD5E1' : '#334155',
+              height: 34
+            }
+          }
+        : {}),
     webPreferences: {
       preload: resolvePreloadPath(),
       contextIsolation: true,
@@ -105,6 +166,7 @@ function configureContentSecurityPolicy(): void {
         `default-src 'self' ${devOrigin}`,
         `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' ${devOrigin}`,
         `style-src 'self' 'unsafe-inline' ${devOrigin}`,
+        `font-src 'self' data: ${devOrigin}`,
         `img-src 'self' data: blob: ${devOrigin}`,
         `media-src 'self' data: blob: ${devOrigin}`,
         `connect-src 'self' ${devOrigin} ${devWsOrigin ?? ''}`,
@@ -114,6 +176,7 @@ function configureContentSecurityPolicy(): void {
         "default-src 'self'",
         "script-src 'self' 'wasm-unsafe-eval'",
         "style-src 'self' 'unsafe-inline'",
+        "font-src 'self' data:",
         "img-src 'self' data: blob:",
         "media-src 'self' data: blob:",
         "connect-src 'self'",
@@ -156,6 +219,64 @@ function configureMediaPermissions(): void {
         }
       })
       .catch(() => callback({}));
+  });
+}
+
+function configureSessionNetworkFirewall(
+  bootstrapStore: BootstrapStore,
+  networkAuditLogger: NetworkAuditLogger
+): void {
+  const devUrl = process.env.ELECTRON_RENDERER_URL;
+  const devOrigin = devUrl ? new URL(devUrl).origin : null;
+
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    const rawUrl = details.url;
+    if (
+      rawUrl.startsWith('file://') ||
+      rawUrl.startsWith('devtools://') ||
+      rawUrl.startsWith('data:') ||
+      rawUrl.startsWith('blob:') ||
+      rawUrl.startsWith('chrome-extension://') ||
+      (devOrigin && rawUrl.startsWith(devOrigin))
+    ) {
+      callback({ cancel: false });
+      return;
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      callback({ cancel: true });
+      return;
+    }
+
+    if (
+      parsed.protocol === 'http:' ||
+      parsed.protocol === 'https:' ||
+      parsed.protocol === 'ws:' ||
+      parsed.protocol === 'wss:'
+    ) {
+      const privacy = bootstrapStore.getConfig().privacy;
+      const check = isHostAllowed(parsed.hostname, privacy);
+      if (!check.allowed) {
+        const meta = inferEndpointMeta(rawUrl);
+        networkAuditLogger.record({
+          host: meta.host,
+          protocol: meta.protocol,
+          purpose: 'renderer-request',
+          provider: meta.provider,
+          status: 'blocked',
+          bytesSent: 0,
+          redactionApplied: Boolean(privacy?.redactPiiBeforeLlm),
+          error: check.reason
+        });
+        callback({ cancel: true });
+        return;
+      }
+    }
+
+    callback({ cancel: false });
   });
 }
 
@@ -426,6 +547,7 @@ app.whenReady().then(() => {
     : path.join(userDataDir, 'network-audit.jsonl');
   const networkAuditLogger = new NetworkAuditLogger(initialAuditPath);
   configureGlobalNetworkGuard({ bootstrapStore, logger: networkAuditLogger });
+  configureSessionNetworkFirewall(bootstrapStore, networkAuditLogger);
 
   const licenseManager = new LicenseManager(path.join(userDataDir, 'license.json'));
   liveAgent = new LiveAgentEngine({
@@ -462,11 +584,15 @@ app.whenReady().then(() => {
     return;
   }
 
-  mainWindow = createMainWindow(true);
+  const initialTheme = bootstrapStore.getConfig().theme ?? 'light';
+  nativeTheme.themeSource = initialTheme;
+  configureApplicationMenu();
+  mainWindow = createMainWindow(true, initialTheme);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      mainWindow = createMainWindow(true);
+      const currentTheme = bootstrapStore.getConfig().theme ?? 'light';
+      mainWindow = createMainWindow(true, currentTheme);
     }
   });
 });
